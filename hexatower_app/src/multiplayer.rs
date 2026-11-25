@@ -27,6 +27,8 @@ impl Plugin for MultiplayerPlugin {
         )));
         app.add_observer(hp_acts.run_if(resource_exists::<RenetServer>));
         app.add_observer(hp_ends_turn.run_if(resource_exists::<RenetServer>));
+
+        app.add_systems(Update, hp_server.run_if(resource_exists::<RenetServer>));
     }
 }
 
@@ -220,14 +222,22 @@ fn hp_server(
     mut server: ResMut<RenetServer>,
     mut connected_clients: ResMut<ConnectedClients>,
     mut request_log: Option<ResMut<RequestLog>>,
-    mut effects_queue: ResMut<crate::inputs_interface::EffectsQueue>,
-    mut log_world: ResMut<LogicalWorld>,
-    players: Res<PlayerClientIds>,
+    mut effects_queue: Option<ResMut<crate::inputs_interface::EffectsQueue>>,
+    mut log_world: Option<ResMut<LogicalWorld>>,
+    players: Option<Res<PlayerClientIds>>,
 ) {
     while let Some(x) = server.get_event() {
         match x {
             bevy_renet::renet::ServerEvent::ClientConnected { .. } => (),
             bevy_renet::renet::ServerEvent::ClientDisconnected { client_id, .. } => {
+                let Some(players) = players.as_ref() else {
+                    continue;
+                };
+
+                let Some(log_world) = log_world.as_ref() else {
+                    continue;
+                };
+
                 let Some(player) =
                     players.find_id(|player_client_id| *player_client_id == client_id)
                 else {
@@ -302,6 +312,20 @@ fn hp_server(
                     }
                 }
                 NetworkTransmission::ActionDone(backend_request) => {
+                    let Some(log_world) = &mut log_world else {
+                        warn!(
+                            "client sent a game action, but the logical world did not yet exist."
+                        );
+                        continue;
+                    };
+
+                    let Some(effects_queue) = &mut effects_queue else {
+                        warn!(
+                            "client sent a game action, but the logical world did not yet exist."
+                        );
+                        continue;
+                    };
+
                     match try_consume_request(backend_request.clone(), &mut log_world.0) {
                         Ok(change_log) => {
                             server.broadcast_message_except(
