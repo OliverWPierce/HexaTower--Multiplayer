@@ -63,7 +63,7 @@ fn sd_execute_action(
     actor: ResMut<OperatingPlayer>,
     mut log_world: ResMut<LogicalWorld>,
     mut effects_queue: ResMut<crate::inputs_interface::EffectsQueue>,
-    mut request_log: If<ResMut<RequestLog>>,
+    mut request_log: ResMut<RequestLog>,
 ) {
     let Some(request): Option<RequestType> = loaded_action.as_ref().into() else {
         warn!("Tried to execute an action while none was loaded.");
@@ -96,7 +96,7 @@ fn sd_end_turn(
     actor: ResMut<OperatingPlayer>,
     mut log_world: ResMut<LogicalWorld>,
     mut effects_queue: ResMut<crate::inputs_interface::EffectsQueue>,
-    mut request_log: If<ResMut<RequestLog>>,
+    mut request_log: ResMut<RequestLog>,
 ) {
     match try_consume_request(
         BackendRequest {
@@ -125,7 +125,7 @@ fn hp_acts(
     mut log_world: ResMut<LogicalWorld>,
     mut effects_queue: ResMut<crate::inputs_interface::EffectsQueue>,
     mut server: ResMut<RenetServer>,
-    mut request_log: If<ResMut<RequestLog>>,
+    mut request_log: ResMut<RequestLog>,
 ) -> Result<(), BevyError> {
     let Some(request): Option<RequestType> = loaded_action.as_ref().into() else {
         warn!("Tried to execute an action while none was loaded.");
@@ -169,7 +169,7 @@ fn hp_ends_turn(
     mut log_world: ResMut<LogicalWorld>,
     mut effects_queue: ResMut<crate::inputs_interface::EffectsQueue>,
     mut server: ResMut<RenetServer>,
-    mut request_log: If<ResMut<RequestLog>>,
+    mut request_log: ResMut<RequestLog>,
 ) -> Result<(), BevyError> {
     match try_consume_request(
         BackendRequest {
@@ -224,17 +224,31 @@ fn hp_server(
     mut request_log: Option<ResMut<RequestLog>>,
     mut effects_queue: Option<ResMut<crate::inputs_interface::EffectsQueue>>,
     mut log_world: Option<ResMut<LogicalWorld>>,
+    mut loaded_action: Option<ResMut<ActionInputManager>>,
     players: Option<Res<PlayerClientIds>>,
 ) {
-    while let Some(x) = server.get_event() {
-        match x {
+    while let Some(event) = server.get_event() {
+        match event {
             bevy_renet::renet::ServerEvent::ClientConnected { .. } => (),
             bevy_renet::renet::ServerEvent::ClientDisconnected { client_id, .. } => {
+                let Some(client_index) = connected_clients
+                    .0
+                    .iter()
+                    .position(|client| client.client_id == client_id)
+                else {
+                    continue;
+                };
+
+                connected_clients.0.swap_remove(client_index);
+
                 let Some(players) = players.as_ref() else {
                     continue;
                 };
 
                 let Some(log_world) = log_world.as_ref() else {
+                    warn!(
+                        "Server is running, but there is no coexistance between player data exists in the frontend and the logical world."
+                    );
                     continue;
                 };
 
@@ -311,21 +325,12 @@ fn hp_server(
                         });
                     }
                 }
-                NetworkTransmission::ActionDone(backend_request) => {
-                    let Some(log_world) = &mut log_world else {
-                        warn!(
-                            "client sent a game action, but the logical world did not yet exist."
-                        );
-                        continue;
-                    };
-
-                    let Some(effects_queue) = &mut effects_queue else {
-                        warn!(
-                            "client sent a game action, but the logical world did not yet exist."
-                        );
-                        continue;
-                    };
-
+                NetworkTransmission::ActionDone(backend_request)
+                    if let Some(log_world) = &mut log_world
+                        && let Some(effects_queue) = &mut effects_queue
+                        && let Some(request_log) = &mut request_log
+                        && let Some(loaded_action) = &mut loaded_action =>
+                {
                     match try_consume_request(backend_request.clone(), &mut log_world.0) {
                         Ok(change_log) => {
                             server.broadcast_message_except(
@@ -333,15 +338,8 @@ fn hp_server(
                                 DefaultChannel::ReliableOrdered,
                                 message,
                             );
-
+                            loaded_action.clear_action();
                             effects_queue.append(change_log);
-                            let Some(request_log) = request_log.as_mut() else {
-                                warn!(
-                                    "Server executed an action on the logical world, but the request log was unavailible."
-                                );
-                                continue;
-                            };
-
                             request_log.write(backend_request);
                         }
                         Err(err) => {
@@ -356,10 +354,93 @@ fn hp_server(
                     }
                 }
                 _ => warn!(
-                    "Client sent a message type that they were not allowed to: {:?}.",
+                    "Client sent a message type that they were not allowed to, or at least that they could not send at this time: {:?}.",
                     transmission
                 ),
             }
         }
+    }
+}
+
+fn cl_act(
+    _: On<TryExecuteLoadedAction>,
+    mut loaded_action: ResMut<ActionInputManager>,
+    actor: Res<OperatingPlayer>,
+    mut log_world: ResMut<LogicalWorld>,
+    mut client: ResMut<RenetClient>,
+    mut effects_queue: ResMut<crate::inputs_interface::EffectsQueue>,
+    mut request_log: If<ResMut<RequestLog>>,
+) {
+    let Some(request): Option<RequestType> = loaded_action.as_ref().into() else {
+        warn!("Tried to execute an action while none was loaded.");
+        return;
+    };
+
+    match try_consume_request(
+        BackendRequest {
+            acting_player: actor.0,
+            request: request.clone(),
+        },
+        &mut log_world.0,
+    ) {
+        Ok(change_log) => {
+            effects_queue.append(change_log);
+            request_log.write(BackendRequest {
+                acting_player: actor.0,
+                request: request.clone(),
+            });
+            loaded_action.clear_action();
+            client.send_message(
+                DefaultChannel::ReliableOrdered,
+                postcard::to_stdvec(&NetworkTransmission::ActionDone(BackendRequest {
+                    acting_player: actor.0,
+                    request,
+                }))
+                .unwrap(),
+            );
+        }
+        Err(err) => warn!(
+            "Action execution error: {}. Action was not sent to the server.",
+            err
+        ),
+    }
+}
+
+fn cl_end_turn(
+    _: On<TryEndTurn>,
+    mut loaded_action: ResMut<ActionInputManager>,
+    actor: Res<OperatingPlayer>,
+    mut log_world: ResMut<LogicalWorld>,
+    mut client: ResMut<RenetClient>,
+    mut effects_queue: ResMut<crate::inputs_interface::EffectsQueue>,
+    mut request_log: If<ResMut<RequestLog>>,
+) {
+    match try_consume_request(
+        BackendRequest {
+            acting_player: actor.0,
+            request: RequestType::EndTurn,
+        },
+        &mut log_world.0,
+    ) {
+        Ok(change_log) => {
+            effects_queue.append(change_log);
+            request_log.write(BackendRequest {
+                acting_player: actor.0,
+                request: RequestType::EndTurn,
+            });
+            loaded_action.clear_action();
+            client.send_message(
+                DefaultChannel::ReliableOrdered,
+                postcard::to_stdvec(&NetworkTransmission::ActionDone(BackendRequest {
+                    acting_player: actor.0,
+                    request: RequestType::EndTurn,
+                }))
+                .unwrap(),
+            );
+        }
+        Err(err) => warn!(
+            "Action execution error: {}. Action was not sent to the server.",
+            err
+        ),
     }
 }

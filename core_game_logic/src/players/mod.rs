@@ -50,11 +50,7 @@ impl<D: Sized> PlayerData<D> {
     }
     #[inline]
     pub fn find_id<F: Fn(&D) -> bool>(&self, f: F) -> Option<PlayerId> {
-        self.0
-            .iter()
-            .enumerate()
-            .find(|(.., d)| f(*d))
-            .map(|(id, ..)| PlayerId(id as u8))
+        self.0.iter().position(f).map(|id| PlayerId(id as u8))
     }
 
     #[allow(clippy::len_without_is_empty)]
