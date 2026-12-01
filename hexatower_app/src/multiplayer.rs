@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     OperatingPlayer, VERSION_NUMBER,
-    functional_assets::LogicalWorld,
+    functional_assets::{LogicalWorld, create_board},
     inputs_interface::{ActionInputManager, RequestLog},
     main_menu::PlayerClientIds,
 };
@@ -28,7 +28,14 @@ impl Plugin for MultiplayerPlugin {
         app.add_observer(hp_acts.run_if(resource_exists::<RenetServer>));
         app.add_observer(hp_ends_turn.run_if(resource_exists::<RenetServer>));
 
+        app.add_observer(cl_act);
+        app.add_observer(cl_end_turn);
+
         app.add_systems(Update, hp_server.run_if(resource_exists::<RenetServer>));
+        app.add_systems(
+            Update,
+            cl_receive_message.run_if(resource_exists::<RenetClient>),
+        );
     }
 }
 
@@ -442,5 +449,61 @@ fn cl_end_turn(
             "Action execution error: {}. Action was not sent to the server.",
             err
         ),
+    }
+}
+
+fn cl_receive_message(
+    mut client: ResMut<RenetClient>,
+    mut log_world: Option<ResMut<LogicalWorld>>,
+    mut commands: Commands,
+    mut asset_server: ResMut<AssetServer>,
+    mut request_log: Option<ResMut<RequestLog>>,
+    mut effects_queue: Option<ResMut<crate::inputs_interface::EffectsQueue>>,
+    mut loaded_action: Option<ResMut<ActionInputManager>>,
+    mut state: ResMut<NextState<crate::AppState>>,
+) {
+    while let Some(message) = client.receive_message(DefaultChannel::ReliableOrdered) {
+        let Ok(transmission) = postcard::from_bytes::<NetworkTransmission>(&message) else {
+            warn!("Client received message it could not deserialize.");
+            continue;
+        };
+        match transmission {
+            NetworkTransmission::ConnectionConfirmationMessage => todo!(),
+            NetworkTransmission::StartGame(board_setup_instructions) => {
+                if log_world.is_some() {
+                    warn!(
+                        "Received an instruction to set up a board when a logical world already existed."
+                    );
+                    continue;
+                }
+                state.set(crate::AppState::InGame);
+                create_board(&mut commands, &mut asset_server, board_setup_instructions);
+                return;
+            }
+            NetworkTransmission::ActionDone(backend_request)
+                if let Some(log_world) = &mut log_world
+                    && let Some(effects_queue) = &mut effects_queue
+                    && let Some(request_log) = &mut request_log
+                    && let Some(loaded_action) = &mut loaded_action =>
+            {
+                match try_consume_request(backend_request.clone(), &mut log_world.0) {
+                    Ok(change_log) => {
+                        effects_queue.append(change_log);
+                        request_log.write(backend_request);
+                        loaded_action.clear_action();
+                    }
+                    Err(err) => {
+                        #[cfg(debug_assertions)]
+                        panic!(
+                            "Server/client desync. Client thought server's transmitted action was invalid. Error was: {:?}.",
+                            err
+                        );
+                        #[cfg(not(debug_assertions))]
+                        state.set(crate::AppState::MainMenu);
+                    }
+                }
+            }
+            _ => warn!("Received unexpected message from server."),
+        }
     }
 }
