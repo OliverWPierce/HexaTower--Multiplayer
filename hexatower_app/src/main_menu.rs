@@ -51,7 +51,7 @@ impl Plugin for MainMenuAndLobbyPluggin {
             OnEnter(AppState::PreGame),
             render_pregame_if_server.run_if(
                 resource_exists::<RenetServer>
-                    .and_then(resource_exists_and_changed::<InfoForConnectedClients>),
+                    .and_then(resource_exists_and_changed::<ConnectedClients>),
             ),
         );
 
@@ -74,7 +74,7 @@ impl Plugin for MainMenuAndLobbyPluggin {
             render_pregame_if_server.run_if(
                 in_state(AppState::PreGame).and_then(
                     resource_exists::<RenetServer>
-                        .and_then(resource_exists_and_changed::<InfoForConnectedClients>),
+                        .and_then(resource_exists_and_changed::<ConnectedClients>),
                 ),
             ),
         );
@@ -491,7 +491,7 @@ fn render_parameters_screen_if_not_joining_game(
                     );
                     commands.insert_resource(client);
 
-                    commands.insert_resource(InfoForConnectedClients(Vec::new()));
+                    commands.insert_resource(ConnectedClients::default());
 
                     state.set(AppState::PreGame);
                 },
@@ -1108,12 +1108,14 @@ fn render_pregame_if_server(
 
     let mut player_count = 0;
 
-    for &FullyConnectedClient {
-        name, is_spectator, ..
+    for &crate::multiplayer::FullyConnectedClient {
+        name,
+        perfer_spectator: prefer_spectator,
+        ..
     } in fully_connected_clients
     {
         commands.spawn((
-            ChildOf(if *is_spectator {
+            ChildOf(if prefer_spectator {
                 spectator_name_displaybox
             } else {
                 player_count += 1;
@@ -1329,58 +1331,58 @@ fn render_client_connection_status_during_pregame(
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct BoardSetupInstructions {
-    pub board_size: PresetBoardSizes,
-    pub player_names: Box<[String]>,
-    pub you_are_player: Option<u8>,
-    pub initial_market_tiles: [Box<[u32]>; functional_assets::LOGICAL_MARKETS.len()],
-    pub initial_special_tiles: Box<[(Box<[u32]>, TileType)]>,
-}
+// #[derive(Debug, Serialize, Deserialize, Clone)]
+// pub struct BoardSetupInstructions {
+//     pub board_size: PresetBoardSizes,
+//     pub player_names: Box<[String]>,
+//     pub you_are_player: Option<u8>,
+//     pub initial_market_tiles: [Box<[u32]>; functional_assets::LOGICAL_MARKETS.len()],
+//     pub initial_special_tiles: Box<[(Box<[u32]>, TileType)]>,
+// }
 
-struct RandomBoardFeatures {
-    pub initial_market_tiles: [Box<[u32]>; functional_assets::LOGICAL_MARKETS.len()],
-    pub initial_special_tiles: Box<[(Box<[u32]>, TileType)]>,
-}
+// pub struct RandomBoardFeatures {
+//     pub initial_market_tiles: [Box<[u32]>; functional_assets::LOGICAL_MARKETS.len()],
+//     pub initial_special_tiles: Box<[(Box<[u32]>, TileType)]>,
+// }
 
-impl RandomBoardFeatures {
-    #[inline]
-    fn new(board_size: PresetBoardSizes) -> Self {
-        let mut availible_tiles = (0..tiles_on_board(board_size.ring_count())).collect::<Vec<_>>();
-        let mut rng = rand::rng();
+// impl RandomBoardFeatures {
+//     #[inline]
+//     fn new(board_size: PresetBoardSizes) -> Self {
+//         let mut availible_tiles = (0..tiles_on_board(board_size.ring_count())).collect::<Vec<_>>();
+//         let mut rng = rand::rng();
 
-        let instances_of_each_market = match board_size {
-            PresetBoardSizes::Small => 1,
-            PresetBoardSizes::Regular => 2,
-            PresetBoardSizes::Large => 4,
-        };
+//         let instances_of_each_market = match board_size {
+//             PresetBoardSizes::Small => 1,
+//             PresetBoardSizes::Regular => 2,
+//             PresetBoardSizes::Large => 4,
+//         };
 
-        let market_tiles = LOGICAL_MARKETS.map(|_| {
-            (0..instances_of_each_market)
-                .map(|_| {
-                    let index = rng.random_range(0..availible_tiles.len());
-                    availible_tiles.swap_remove(index)
-                })
-                .collect::<Box<[_]>>()
-        });
+//         let market_tiles = LOGICAL_MARKETS.map(|_| {
+//             (0..instances_of_each_market)
+//                 .map(|_| {
+//                     let index = rng.random_range(0..availible_tiles.len());
+//                     availible_tiles.swap_remove(index)
+//                 })
+//                 .collect::<Box<[_]>>()
+//         });
 
-        let gold_tiles = (
-            (0..match board_size {
-                PresetBoardSizes::Small => 3,
-                PresetBoardSizes::Regular => 5,
-                PresetBoardSizes::Large => 10,
-            })
-                .map(|_| {
-                    let index = rng.random_range(0..availible_tiles.len());
-                    availible_tiles.swap_remove(index)
-                })
-                .collect::<Box<[_]>>(),
-            TileType::Gold,
-        );
+//         let gold_tiles = (
+//             (0..match board_size {
+//                 PresetBoardSizes::Small => 3,
+//                 PresetBoardSizes::Regular => 5,
+//                 PresetBoardSizes::Large => 10,
+//             })
+//                 .map(|_| {
+//                     let index = rng.random_range(0..availible_tiles.len());
+//                     availible_tiles.swap_remove(index)
+//                 })
+//                 .collect::<Box<[_]>>(),
+//             TileType::Gold,
+//         );
 
-        RandomBoardFeatures {
-            initial_market_tiles: market_tiles,
-            initial_special_tiles: Box::new([gold_tiles]),
-        }
-    }
-}
+//         RandomBoardFeatures {
+//             initial_market_tiles: market_tiles,
+//             initial_special_tiles: Box::new([gold_tiles]),
+//         }
+//     }
+// }

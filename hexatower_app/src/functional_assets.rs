@@ -19,7 +19,7 @@ use thiserror::Error;
 use crate::{
     OperatingPlayer,
     inputs_interface::{ActionInputManager, EffectsQueue, NextEffectStartsIn},
-    main_menu::BoardSetupInstructions,
+    multiplayer::BoardSetupInstructions,
     vis_pieces::visual_piece_archetypes_storage::{BasePlatesDirectory, VisualPieceArchetype},
 };
 

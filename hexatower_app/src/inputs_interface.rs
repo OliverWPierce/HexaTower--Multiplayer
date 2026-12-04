@@ -5,7 +5,7 @@ use core_game_logic::requests::{ActionEffect, ActionProcessCache, BackendRequest
 pub use loaded_action_invariance::*;
 use serde::{Deserialize, Serialize};
 
-use crate::{AppState, functional_assets::LogicalWorld, main_menu::BoardSetupInstructions};
+use crate::{AppState, functional_assets::LogicalWorld, multiplayer::BoardSetupInstructions};
 
 pub struct InputInterfacePlugin;
 

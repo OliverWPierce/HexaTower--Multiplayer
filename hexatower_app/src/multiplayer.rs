@@ -5,14 +5,15 @@ use bevy_renet::{RenetClient, RenetServer, renet::DefaultChannel};
 use core_game_logic::{
     players::{ActivePlayer, PlayerDirectory},
     requests::{BackendRequest, RequestType, try_consume_request},
+    tiles::TileType,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
     OperatingPlayer, VERSION_NUMBER,
-    functional_assets::{LogicalWorld, create_board},
+    functional_assets::{LOGICAL_MARKETS, LogicalWorld, MAX_VISUAL_PLAYERS, create_board},
     inputs_interface::{ActionInputManager, RequestLog},
-    main_menu::PlayerClientIds,
+    main_menu::{PlayerClientIds, PresetBoardSizes},
 };
 
 pub struct MultiplayerPlugin;
@@ -54,7 +55,7 @@ pub enum NetworkTransmission {
         version_number: u64,
     },
     ConnectionConfirmationMessage,
-    StartGame(crate::main_menu::BoardSetupInstructions),
+    StartGame(BoardSetupInstructions),
     ActionDone(core_game_logic::requests::BackendRequest),
 }
 
@@ -169,6 +170,150 @@ fn hp_acts(
     Ok(())
 }
 
+#[derive(Debug, Resource)]
+pub struct IsSpectator;
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct BoardSetupInstructions {
+    pub board_size: PresetBoardSizes,
+    pub player_names: Box<[String]>,
+    pub you_are_player: Option<u8>,
+    pub initial_market_tiles: [Box<[u32]>; crate::functional_assets::LOGICAL_MARKETS.len()],
+    pub initial_special_tiles: Box<[(Box<[u32]>, TileType)]>,
+}
+
+pub struct RandomBoardFeatures {
+    pub initial_market_tiles: [Box<[u32]>; crate::functional_assets::LOGICAL_MARKETS.len()],
+    pub initial_special_tiles: Box<[(Box<[u32]>, TileType)]>,
+}
+
+impl RandomBoardFeatures {
+    #[inline]
+    fn new(board_size: PresetBoardSizes) -> Self {
+        let mut availible_tiles =
+            (0..core_game_logic::tile_mapping::tiles_on_board(board_size.ring_count()))
+                .collect::<Vec<_>>();
+        let mut rng = rand::rng();
+
+        let instances_of_each_market = match board_size {
+            PresetBoardSizes::Small => 1,
+            PresetBoardSizes::Regular => 2,
+            PresetBoardSizes::Large => 4,
+        };
+
+        let market_tiles = LOGICAL_MARKETS.map(|_| {
+            (0..instances_of_each_market)
+                .map(|_| {
+                    let index = rand::RngExt::random_range(&mut rng, 0..availible_tiles.len());
+                    availible_tiles.swap_remove(index)
+                })
+                .collect::<Box<[_]>>()
+        });
+
+        let gold_tiles = (
+            (0..match board_size {
+                PresetBoardSizes::Small => 3,
+                PresetBoardSizes::Regular => 5,
+                PresetBoardSizes::Large => 10,
+            })
+                .map(|_| {
+                    let index = rand::RngExt::random_range(&mut rng, 0..availible_tiles.len());
+                    availible_tiles.swap_remove(index)
+                })
+                .collect::<Box<[_]>>(),
+            TileType::Gold,
+        );
+
+        RandomBoardFeatures {
+            initial_market_tiles: market_tiles,
+            initial_special_tiles: Box::new([gold_tiles]),
+        }
+    }
+}
+
+/// This is intended to be used as an entity observer.
+pub fn hp_start_game(
+    _: On<Pointer<Click>>,
+    mut server: ResMut<RenetServer>,
+    board_size: Res<PresetBoardSizes>,
+    mut commands: Commands,
+    mut asset_server: ResMut<AssetServer>,
+    connected_clients: Res<ConnectedClients>,
+    is_spectator: Option<Res<IsSpectator>>,
+) {
+    const _: () = {
+        assert!(MAX_VISUAL_PLAYERS >= 1);
+    };
+
+    let mut players_added = 0;
+
+    let player_names: Box<[String]> = connected_clients
+        .slice()
+        .iter()
+        .filter(|client| !client.perfer_spectator)
+        .take(MAX_VISUAL_PLAYERS as usize - is_spectator.is_some() as usize)
+        .map(|client| client.name.clone())
+        .collect::<_>();
+
+    let random_features = RandomBoardFeatures::new(*board_size);
+
+    create_board(
+        &mut commands,
+        &mut asset_server,
+        BoardSetupInstructions {
+            board_size: *board_size,
+            player_names: player_names.clone(),
+            you_are_player: if is_spectator.is_some() {
+                None
+            } else {
+                players_added += 1;
+                Some(0)
+            },
+            initial_market_tiles: random_features.initial_market_tiles.clone(),
+            initial_special_tiles: random_features.initial_special_tiles.clone(),
+        },
+    );
+
+    for FullyConnectedClient {
+        client_id,
+        perfer_spectator: prefer_spectator,
+        ..
+    } in &connected_clients.0
+    {
+        if *prefer_spectator || players_added >= MAX_VISUAL_PLAYERS {
+            // connect them as a spectator
+            server.send_message(
+                *client_id,
+                DefaultChannel::ReliableOrdered,
+                postcard::to_stdvec(&NetworkTransmission::StartGame(BoardSetupInstructions {
+                    board_size: *board_size,
+                    player_names: player_names.clone(),
+                    you_are_player: None,
+                    initial_market_tiles: random_features.initial_market_tiles.clone(),
+                    initial_special_tiles: random_features.initial_special_tiles.clone(),
+                }))
+                .unwrap(),
+            );
+        } else {
+            //connect them as a client
+            server.send_message(
+                *client_id,
+                DefaultChannel::ReliableOrdered,
+                postcard::to_stdvec(&NetworkTransmission::StartGame(BoardSetupInstructions {
+                    board_size: *board_size,
+                    player_names: player_names.clone(),
+                    you_are_player: Some(players_added),
+
+                    initial_market_tiles: random_features.initial_market_tiles.clone(),
+                    initial_special_tiles: random_features.initial_special_tiles.clone(),
+                }))
+                .unwrap(),
+            );
+            players_added += 1;
+        }
+    }
+}
+
 fn hp_ends_turn(
     _: On<TryEndTurn>,
     mut loaded_action: ResMut<ActionInputManager>,
@@ -219,10 +364,10 @@ impl ConnectedClients {
 }
 
 #[derive(Debug)]
-struct FullyConnectedClient {
-    name: String,
+pub struct FullyConnectedClient {
+    pub name: String,
     client_id: u64,
-    prefer_spectator: bool,
+    pub perfer_spectator: bool,
 }
 
 fn hp_server(
@@ -300,7 +445,7 @@ fn hp_server(
                     connected_clients.0.push(FullyConnectedClient {
                         name,
                         client_id: id,
-                        prefer_spectator,
+                        perfer_spectator: prefer_spectator,
                     });
 
                     server.send_message(
@@ -461,7 +606,7 @@ fn cl_receive_message(
     mut effects_queue: Option<ResMut<crate::inputs_interface::EffectsQueue>>,
     mut loaded_action: Option<ResMut<ActionInputManager>>,
     mut state: ResMut<NextState<crate::AppState>>,
-) {
+) -> Result<(), BevyError> {
     while let Some(message) = client.receive_message(DefaultChannel::ReliableOrdered) {
         let Ok(transmission) = postcard::from_bytes::<NetworkTransmission>(&message) else {
             warn!("Client received message it could not deserialize.");
@@ -477,8 +622,8 @@ fn cl_receive_message(
                     continue;
                 }
                 state.set(crate::AppState::InGame);
-                create_board(&mut commands, &mut asset_server, board_setup_instructions);
-                return;
+                create_board(&mut commands, &mut asset_server, board_setup_instructions)?;
+                return Ok(());
             }
             NetworkTransmission::ActionDone(backend_request)
                 if let Some(log_world) = &mut log_world
@@ -506,4 +651,6 @@ fn cl_receive_message(
             _ => warn!("Received unexpected message from server."),
         }
     }
+
+    Ok(())
 }
