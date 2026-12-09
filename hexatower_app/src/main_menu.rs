@@ -64,6 +64,8 @@ impl Plugin for MainMenuAndLobbyPluggin {
                 ),
             ),
         );
+
+        app.add_observer(client_notify_connection_success);
     }
 }
 
@@ -287,6 +289,11 @@ fn render_parameters_screen_if_not_joining_game(
                 .entity(background_node.entity())
                 .add_child(board_size_ui);
 
+            let spectator_ui = display_clickthrough_selectors::<IsSpectator>(&mut commands);
+            commands
+                .entity(background_node.entity())
+                .add_child(spectator_ui);
+
             let mut start_button = commands.spawn((
                 ChildOf(background_node.entity()),
                 Node {
@@ -469,6 +476,12 @@ fn render_parameters_screen_if_not_joining_game(
                     )
                 ],
             ));
+
+            let spectator_ui = display_clickthrough_selectors::<IsSpectator>(&mut commands);
+            commands
+                .entity(background_node.entity())
+                .add_child(spectator_ui);
+
             commands
                 .spawn((
                     ChildOf(background_node.entity()),
@@ -711,6 +724,7 @@ pub fn display_clickthrough_selectors<C: ClickThroughSelector>(commands: &mut Co
 
 fn render_pregame_if_server(
     mut commands: Commands,
+    host_prefers_spectator: Res<IsSpectator>,
     users_of_server: Res<UsersOfServer>,
     background_node: Single<Entity, With<MenusBackgroundNode>>,
 ) {
@@ -749,6 +763,19 @@ fn render_pregame_if_server(
         .id();
 
     let mut player_count = 0;
+
+    if host_prefers_spectator.0 {
+        commands.spawn((
+            ChildOf(spectator_name_displaybox),
+            Text::new(users_of_server.host_name()),
+        ));
+    } else {
+        commands.spawn((
+            ChildOf(player_name_displaybox),
+            Text::new(users_of_server.host_name()),
+        ));
+        player_count += 1;
+    }
 
     for crate::multiplayer::FullyConnectedClient {
         data: UserData {
@@ -812,6 +839,20 @@ fn render_pre_game_if_client(
     commands.spawn((
         ChildOf(background_node.entity()),
         Text::new("Connecting to server..."),
+        TextFont::from_font_size(HEADER_SIZE),
+    ));
+}
+
+fn client_notify_connection_success(
+    _: On<multiplayer::DeviceWelcomedByServer>,
+    mut commands: Commands,
+    background_node: Single<Entity, With<MenusBackgroundNode>>,
+) {
+    commands.entity(background_node.entity()).despawn_children();
+
+    commands.spawn((
+        ChildOf(background_node.entity()),
+        Text::new("Connected. Waiting for host to start the game."),
         TextFont::from_font_size(HEADER_SIZE),
     ));
 }

@@ -57,8 +57,6 @@ impl Default for UserSteamInfo {
         Self(bevy_renet::steam::steamworks::Client::init_app(STEAM_APP_ID).unwrap())
     }
 }
-#[cfg(not(feature = "steam"))]
-pub const HOST_CLIENT_ID: u64 = 2144552;
 
 #[derive(Debug, Resource, PartialEq, Clone, Copy)]
 pub enum MultiplayerNetworkingMode {
@@ -250,7 +248,7 @@ impl RandomBoardFeatures {
     }
 }
 
-/// This is intended to be used as an entity observer.
+/// This is intended to be used as an observer.
 pub fn hp_start_game<T: Event>(
     _: On<T>,
     mut server: ResMut<RenetServer>,
@@ -259,7 +257,8 @@ pub fn hp_start_game<T: Event>(
     mut asset_server: ResMut<AssetServer>,
     server_users: Res<UsersOfServer>,
     host_prefers_to_spectate: Res<IsSpectator>,
-) {
+    mut state: ResMut<NextState<crate::AppState>>,
+) -> Result<(), BevyError> {
     const _: () = {
         assert!(MAX_VISUAL_PLAYERS >= 1);
     };
@@ -306,7 +305,9 @@ pub fn hp_start_game<T: Event>(
             initial_market_tiles: random_features.initial_market_tiles.clone(),
             initial_special_tiles: random_features.initial_special_tiles.clone(),
         },
-    );
+    )?;
+
+    state.set(crate::AppState::InGame);
 
     for FullyConnectedClient {
         data: UserData {
@@ -347,6 +348,7 @@ pub fn hp_start_game<T: Event>(
             players_added += 1;
         }
     }
+    Ok(())
 }
 
 fn hp_ends_turn(
@@ -674,7 +676,9 @@ fn cl_receive_message(
             continue;
         };
         match transmission {
-            NetworkTransmission::ConnectionConfirmationMessage => todo!(),
+            NetworkTransmission::ConnectionConfirmationMessage => {
+                commands.trigger(DeviceWelcomedByServer);
+            }
             NetworkTransmission::StartGame(board_setup_instructions) => {
                 if log_world.is_some() {
                     warn!(
@@ -715,3 +719,6 @@ fn cl_receive_message(
 
     Ok(())
 }
+
+#[derive(Debug, Event)]
+pub struct DeviceWelcomedByServer;
