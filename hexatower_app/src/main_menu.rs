@@ -24,7 +24,7 @@ use crate::cameras::{MainMenuCam, spawn_main_menu_cam};
 use crate::functional_assets::create_board;
 #[cfg(not(feature = "steam"))]
 use crate::multiplayer::HOST_CLIENT_ID;
-use crate::multiplayer::{ConnectedClients, NetworkTransmission};
+use crate::multiplayer::{IsSpectator, NetworkTransmission, UserData, UsersOfServer};
 use crate::{
     AppState,
     multiplayer::MultiplayerNetworkingMode,
@@ -47,7 +47,7 @@ impl Plugin for MainMenuAndLobbyPluggin {
             OnEnter(AppState::PreGame),
             render_pregame_if_server.run_if(
                 resource_exists::<RenetServer>
-                    .and_then(resource_exists_and_changed::<ConnectedClients>),
+                    .and_then(resource_exists_and_changed::<UsersOfServer>),
             ),
         );
 
@@ -70,7 +70,7 @@ impl Plugin for MainMenuAndLobbyPluggin {
             render_pregame_if_server.run_if(
                 in_state(AppState::PreGame).and_then(
                     resource_exists::<RenetServer>
-                        .and_then(resource_exists_and_changed::<ConnectedClients>),
+                        .and_then(resource_exists_and_changed::<UsersOfServer>),
                 ),
             ),
         );
@@ -169,6 +169,23 @@ fn render_main_menu(mut commands: Commands, camera: Single<Entity, With<MainMenu
         .spawn((
             button_bundle.clone(),
             children![(
+                Text::new("House Party"),
+                TextFont::from_font_size(BUTTON_TEXT_SIZE),
+            )],
+        ))
+        .observe(
+            |_: On<Pointer<Click>>,
+             mut commands: Commands,
+             mut state: ResMut<NextState<AppState>>| {
+                commands.insert_resource(MultiplayerNetworkingMode::HostPlayer);
+                state.set(AppState::ParametersScreen);
+            },
+        );
+
+    commands
+        .spawn((
+            button_bundle.clone(),
+            children![(
                 Text::new("Exit"),
                 TextFont::from_font_size(BUTTON_TEXT_SIZE),
             )],
@@ -242,43 +259,7 @@ fn render_parameters_screen_if_not_joining_game(
                     )
                 ],
             ));
-            commands.spawn((
-                Node {
-                    width: Val::Percent(25.0),
-                    height: Val::Vh(7.0),
-                    flex_direction: FlexDirection::Column,
-                    ..default()
-                },
-                ChildOf(background_node.entity()),
-                children![
-                    (
-                        Text::new("IP address and port to receive client messages on:"),
-                        TextFont::from_font_size(FontSize::Vh(2.0)),
-                    ),
-                    (
-                        Node {
-                            width: Val::Percent(100.0),
-                            border: px(2).all(),
-                            ..Default::default()
-                        },
-                        ClientIpAdressCollectionNode,
-                        BorderColor::from(Color::from(SLATE_700)),
-                        EditableText {
-                            visible_width: Some(10.),
-                            allow_newlines: false,
-                            max_characters: Some(25),
-                            ..Default::default()
-                        },
-                        TextLayout::no_wrap(),
-                        TextFont {
-                            font_size: FontSize::Vh(4.0),
-                            ..default()
-                        },
-                        TextCursorStyle::default(),
-                        BackgroundColor(SLATE_800.into()),
-                    )
-                ],
-            ));
+
             commands.spawn((
                 Node {
                     width: Val::Percent(25.0),
@@ -351,16 +332,9 @@ fn render_parameters_screen_if_not_joining_game(
                  mut commands: Commands,
                  server_adress: Single<&EditableText, With<ServerIpAdressCollectionNode>>,
                  name: Single<&EditableText, With<GamertagCollectionNode>>,
-                 client_address: Single<&EditableText, With<ClientIpAdressCollectionNode>>,
                  mut state: ResMut<NextState<AppState>>| {
                     let Ok(server_addr) = server_adress.value().to_string().parse() else {
                         warn!("Invalid server IP adress");
-                        return;
-                    };
-
-                    let Ok(client_addr) = client_address.value().to_string().parse::<SocketAddr>()
-                    else {
-                        warn!("Invalid client IP adress");
                         return;
                     };
 
@@ -368,17 +342,6 @@ fn render_parameters_screen_if_not_joining_game(
                         warn!("Client's name is too long.");
                         return;
                     }
-
-                    let Ok(initial_message) = postcard::to_stdvec::<NetworkTransmission>(
-                        &NetworkTransmission::InitialConnectionMessage {
-                            name: name.value().to_string(),
-                            prefer_spectator: false,
-                            version_number: VERSION_NUMBER,
-                        },
-                    ) else {
-                        warn!("Could not serialize the clients name.");
-                        return;
-                    };
 
                     let socket = UdpSocket::bind(server_addr).unwrap();
                     let server_config = ServerConfig {
@@ -397,30 +360,8 @@ fn render_parameters_screen_if_not_joining_game(
                         NetcodeServerTransport::new(server_config, socket).unwrap();
                     commands.insert_resource(server_transport);
 
-                    let socket = UdpSocket::bind(client_addr).unwrap();
-                    let current_time = SystemTime::now()
-                        .duration_since(SystemTime::UNIX_EPOCH)
-                        .unwrap();
-                    let authentication = ClientAuthentication::Unsecure {
-                        server_addr,
-                        client_id: HOST_CLIENT_ID,
-                        user_data: None,
-                        protocol_id: VERSION_NUMBER,
-                    };
-
-                    let client_transport =
-                        NetcodeClientTransport::new(current_time, authentication, socket).unwrap();
-
-                    commands.insert_resource(client_transport);
-
-                    let mut client = RenetClient::new(ConnectionConfig::default());
-                    client.0.send_message(
-                        DefaultChannel::ReliableOrdered,
-                        initial_message.into_boxed_slice(),
-                    );
-                    commands.insert_resource(client);
-
-                    commands.insert_resource(ConnectedClients::default());
+                    commands
+                        .insert_resource(UsersOfServer::new_with_host(name.value().to_string()));
 
                     state.set(AppState::PreGame);
                 },
@@ -787,7 +728,7 @@ pub fn display_clickthrough_selectors<C: ClickThroughSelector>(commands: &mut Co
 
 fn render_pregame_if_server(
     mut commands: Commands,
-    client_info: Res<ConnectedClients>,
+    users_of_server: Res<UsersOfServer>,
     background_node: Single<Entity, With<MenusBackgroundNode>>,
 ) {
     commands.entity(background_node.entity()).despawn_children();
@@ -824,15 +765,13 @@ fn render_pregame_if_server(
         ))
         .id();
 
-    let fully_connected_clients = client_info.slice();
-
     let mut player_count = 0;
 
     for &crate::multiplayer::FullyConnectedClient {
         name,
         perfer_spectator: prefer_spectator,
         ..
-    } in fully_connected_clients
+    } in users_of_server.
     {
         commands.spawn((
             ChildOf(if prefer_spectator {
@@ -1046,5 +985,23 @@ fn render_client_connection_status_during_pregame(
                 }
             }
         }
+    }
+}
+
+impl ClickThroughSelector for IsSpectator {
+    fn next_option(&mut self) {
+        self.0 = !self.0;
+    }
+
+    fn previous_option(&mut self) {
+        self.0 = !self.0;
+    }
+
+    fn display_text(&self) -> String {
+        match self.0 {
+            true => "Spectator",
+            false => "Prefer to play",
+        }
+        .into()
     }
 }

@@ -192,9 +192,6 @@ fn hp_acts(
     Ok(())
 }
 
-#[derive(Debug, Resource)]
-pub struct IsSpectator;
-
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct BoardSetupInstructions {
     pub board_size: PresetBoardSizes,
@@ -261,6 +258,7 @@ pub fn hp_start_game(
     mut commands: Commands,
     mut asset_server: ResMut<AssetServer>,
     server_users: Res<UsersOfServer>,
+    host_prefers_to_spectate: Res<IsSpectator>,
 ) {
     const _: () = {
         assert!(MAX_VISUAL_PLAYERS >= 1);
@@ -268,9 +266,9 @@ pub fn hp_start_game(
 
     let mut players_added = 0;
 
-    let host = &server_users.host;
+    let host_name = &server_users.host_name;
 
-    let player_names: Box<[String]> = if server_users.host.prefer_spectator {
+    let player_names: Box<[String]> = if host_prefers_to_spectate.0 {
         server_users
             .clients
             .iter()
@@ -279,7 +277,7 @@ pub fn hp_start_game(
             .map(|client| client.data.name.clone())
             .collect::<_>()
     } else {
-        std::iter::once(host.name.clone())
+        std::iter::once(host_name.clone())
             .chain(
                 server_users
                     .clients
@@ -299,7 +297,7 @@ pub fn hp_start_game(
         BoardSetupInstructions {
             board_size: *board_size,
             player_names: player_names.clone(),
-            you_are_player: if host.prefer_spectator {
+            you_are_player: if host_prefers_to_spectate.0 {
                 None
             } else {
                 players_added += 1;
@@ -392,14 +390,39 @@ fn hp_ends_turn(
 
 #[derive(Debug, Resource)]
 pub struct UsersOfServer {
-    host: UserData,
+    host_name: String,
     clients: Vec<FullyConnectedClient>,
 }
-#[derive(Debug)]
-struct UserData {
-    name: String,
-    prefer_spectator: bool,
+
+impl UsersOfServer {
+    #[inline]
+    fn host_name(&self) -> String {
+        self.host_name
+    }
+
+    fn clients(&self) -> &[FullyConnectedClient] {
+        &self.clients
+    }
 }
+
+impl UsersOfServer {
+    pub fn new_with_host(host_name: String) -> Self {
+        Self {
+            host_name,
+            clients: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct UserData {
+    pub name: String,
+    pub prefer_spectator: bool,
+}
+
+#[derive(Debug, Resource, Default)]
+pub struct IsSpectator(pub bool);
+
 #[derive(Debug)]
 struct FullyConnectedClient {
     data: UserData,
