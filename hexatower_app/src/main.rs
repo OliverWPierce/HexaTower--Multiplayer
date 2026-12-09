@@ -12,9 +12,6 @@ use crate::{
 
 const VERSION_NUMBER: u64 = 1;
 
-#[cfg(feature = "steam")]
-const STEAM_APP_ID: u32 = 480;
-
 mod cameras;
 mod functional_assets;
 mod inputs_interface;

@@ -16,18 +16,14 @@ use bevy_renet::netcode::{
 };
 use bevy_renet::renet::{ConnectionConfig, DefaultChannel};
 use bevy_renet::{RenetClient, RenetServer};
-use core_game_logic::players::PlayerData;
-use core_game_logic::tile_mapping::tiles_on_board;
-use core_game_logic::tiles::TileType;
-use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
-use crate::{VERSION_NUMBER, functional_assets};
+use crate::VERSION_NUMBER;
 
 use crate::cameras::{MainMenuCam, spawn_main_menu_cam};
-use crate::functional_assets::{LOGICAL_MARKETS, create_board};
+use crate::functional_assets::create_board;
 #[cfg(not(feature = "steam"))]
-use crate::inputs_interface::HOST_CLIENT_ID;
+use crate::multiplayer::HOST_CLIENT_ID;
 use crate::multiplayer::{ConnectedClients, NetworkTransmission};
 use crate::{
     AppState,
@@ -185,10 +181,6 @@ fn render_main_menu(mut commands: Commands, camera: Single<Entity, With<MainMenu
 #[derive(Debug, Component)]
 struct MenusBackgroundNode;
 
-#[cfg(feature = "steam")]
-#[derive(Resource)]
-pub struct UserSteamInfo(bevy_renet::steam::steamworks::Client);
-
 fn render_parameters_screen_if_not_joining_game(
     networking_mode: Res<MultiplayerNetworkingMode>,
     background_node: Single<Entity, With<MenusBackgroundNode>>,
@@ -196,13 +188,12 @@ fn render_parameters_screen_if_not_joining_game(
 ) {
     commands.entity(background_node.entity()).despawn_children();
 
-    #[cfg(not(feature = "steam"))]
     #[derive(Debug, Component)]
     struct ServerIpAdressCollectionNode;
-    #[cfg(not(feature = "steam"))]
+
     #[derive(Debug, Component)]
     struct GamertagCollectionNode;
-    #[cfg(not(feature = "steam"))]
+
     #[derive(Debug, Component)]
     struct ClientIpAdressCollectionNode;
 
@@ -214,7 +205,6 @@ fn render_parameters_screen_if_not_joining_game(
                 Text::new("Host Game"),
                 TextFont::from_font_size(HEADER_SIZE),
             ));
-            #[cfg(not(feature = "steam"))]
             commands.spawn((
                 Node {
                     width: Val::Percent(25.0),
@@ -252,7 +242,6 @@ fn render_parameters_screen_if_not_joining_game(
                     )
                 ],
             ));
-            #[cfg(not(feature = "steam"))]
             commands.spawn((
                 Node {
                     width: Val::Percent(25.0),
@@ -290,7 +279,6 @@ fn render_parameters_screen_if_not_joining_game(
                     )
                 ],
             ));
-            #[cfg(not(feature = "steam"))]
             commands.spawn((
                 Node {
                     width: Val::Percent(25.0),
@@ -358,7 +346,6 @@ fn render_parameters_screen_if_not_joining_game(
                 )],
             ));
 
-            #[cfg(not(feature = "steam"))]
             start_button.observe(
                 |_: On<Pointer<Click>>,
                  mut commands: Commands,
@@ -385,7 +372,7 @@ fn render_parameters_screen_if_not_joining_game(
                     let Ok(initial_message) = postcard::to_stdvec::<NetworkTransmission>(
                         &NetworkTransmission::InitialConnectionMessage {
                             name: name.value().to_string(),
-                            is_spectator: false,
+                            prefer_spectator: false,
                             version_number: VERSION_NUMBER,
                         },
                     ) else {
@@ -433,64 +420,6 @@ fn render_parameters_screen_if_not_joining_game(
                     );
                     commands.insert_resource(client);
 
-                    commands.insert_resource(InfoForConnectedClients(Vec::new()));
-
-                    state.set(AppState::PreGame);
-                },
-            );
-
-            #[cfg(feature = "steam")]
-            start_button.observe(
-                |_: On<Pointer<Click>>,
-                 mut commands: Commands,
-                 mut state: ResMut<NextState<AppState>>| {
-                    use bevy_renet::steam::{SteamClientTransport, SteamServerConfig};
-
-                    use crate::functional_assets::MAX_VISUAL_PLAYERS;
-
-                    let user_info =
-                        bevy_renet::steam::steamworks::Client::init_app(crate::STEAM_APP_ID)
-                            .unwrap_or_else(|_| todo!());
-
-                    let Ok(initial_message) = postcard::to_stdvec::<NetworkTransmission>(
-                        &NetworkTransmission::InitialConnectionMessage {
-                            name: user_info.friends().name(),
-                            prefer_spectator: false,
-                            version_number: VERSION_NUMBER,
-                        },
-                    ) else {
-                        warn!("Could not serialize the clients name.");
-                        return;
-                    };
-
-                    commands.insert_resource(UserSteamInfo(user_info.clone()));
-
-                    let host_server = RenetServer::new(ConnectionConfig::default());
-                    commands.insert_resource(host_server);
-
-                    let server_transport = bevy_renet::steam::SteamServerTransport::new(
-                        user_info.clone(),
-                        SteamServerConfig {
-                            max_clients: MAX_VISUAL_PLAYERS as usize,
-                            access_permission: bevy_renet::steam::AccessPermission::FriendsOnly,
-                        },
-                    )
-                    .unwrap();
-                    commands.insert_resource(server_transport);
-
-                    let user_id = user_info.user().steam_id();
-
-                    let client_transport = SteamClientTransport::new(user_info, &user_id).unwrap();
-
-                    commands.insert_resource(client_transport);
-
-                    let mut client = RenetClient::new(ConnectionConfig::default());
-                    client.0.send_message(
-                        DefaultChannel::ReliableOrdered,
-                        initial_message.into_boxed_slice(),
-                    );
-                    commands.insert_resource(client);
-
                     commands.insert_resource(ConnectedClients::default());
 
                     state.set(AppState::PreGame);
@@ -504,7 +433,6 @@ fn render_parameters_screen_if_not_joining_game(
                 TextFont::from_font_size(HEADER_SIZE),
             ));
 
-            #[cfg(not(feature = "steam"))]
             commands.spawn((
                 Node {
                     width: Val::Percent(25.0),
@@ -543,7 +471,6 @@ fn render_parameters_screen_if_not_joining_game(
                 ],
             ));
 
-            #[cfg(not(feature = "steam"))]
             commands.spawn((
                 Node {
                     width: Val::Percent(25.0),
@@ -581,7 +508,6 @@ fn render_parameters_screen_if_not_joining_game(
                     )
                 ],
             ));
-            #[cfg(not(feature = "steam"))]
             commands.spawn((
                 Node {
                     width: Val::Percent(25.0),
@@ -619,7 +545,6 @@ fn render_parameters_screen_if_not_joining_game(
                     )
                 ],
             ));
-            #[cfg(not(feature = "steam"))]
             commands
                 .spawn((
                     ChildOf(background_node.entity()),
@@ -658,7 +583,7 @@ fn render_parameters_screen_if_not_joining_game(
                         let Ok(initial_message) =
                             postcard::to_stdvec(&NetworkTransmission::InitialConnectionMessage {
                                 name: name.value().to_string(),
-                                is_spectator: false,
+                                prefer_spectator: false,
                                 version_number: VERSION_NUMBER,
                             })
                         else {
@@ -710,211 +635,6 @@ fn render_parameters_screen_if_not_joining_game(
                         commands.insert_resource(client);
                     },
                 );
-
-            #[cfg(feature = "steam")]
-            {
-                commands.spawn((
-                    ChildOf(background_node.entity()),
-                    Text::new("Availible Friends"),
-                    TextFont::from_font_size(FontSize::Vh(3.0)),
-                ));
-
-                let container_for_name_boxes = commands
-                    .spawn((
-                        ChildOf(background_node.entity()),
-                        Node {
-                            width: Val::Percent(100.0),
-                            height: BUTTON_HEIGHT,
-                            flex_direction: FlexDirection::Column,
-                            align_items: AlignItems::Center,
-                            border: UiRect::all(UNIVERSAL_BORDER_WIDTH),
-                            border_radius: BorderRadius::all(Val::Px(6.0)),
-                            overflow: Overflow::scroll_y(),
-                            ..default()
-                        },
-                        BorderColor::all(SLATE_800),
-                    ))
-                    .id();
-
-                let user_info =
-                    bevy_renet::steam::steamworks::Client::init_app(crate::STEAM_APP_ID)
-                        .unwrap_or_else(|_| todo!());
-
-                commands.insert_resource(UserSteamInfo(user_info.clone()));
-
-                commands.spawn((
-                    ChildOf(background_node.entity()),
-                    Node {
-                        width: Val::Percent(60.0),
-                        height: BUTTON_HEIGHT,
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(UNIVERSAL_BORDER_WIDTH),
-                        border_radius: BorderRadius::all(Val::Px(6.0)),
-                        ..default()
-                    },
-                    ui_panels::hoverable_elements::create_hoverable_ui_bundle(
-                        BorderColor::all(SLATE_800),
-                        BackgroundColor(SLATE_700.into()),
-                        BorderColor::all(SLATE_500),
-                        BackgroundColor(SLATE_600.into()),
-                    ),
-                    children![(
-                        Text::new("Refresh List of Friends Playing Hexatower"),
-                        TextFont::from_font_size(BUTTON_TEXT_SIZE),
-                    )],
-                )).observe(move |_: On<Pointer<Click>>, user_info: Res<UserSteamInfo>, mut commands: Commands| {
-
-                    commands.entity(container_for_name_boxes).despawn_children();
-
-                    for friend in user_info.0
-                        .friends()
-                        .get_friends(bevy_renet::steam::steamworks::FriendFlags::IMMEDIATE)
-                    {
-                        use crate::STEAM_APP_ID;
-
-                        let Some(game) = friend.game_played() else {
-                            continue;
-                        };
-                        if game.game.app_id().0 != STEAM_APP_ID {
-                            continue;
-                        }
-                        let friend_id = friend.id();
-
-                        commands
-                            .spawn((
-                                ChildOf(container_for_name_boxes),
-                                Node {
-                                    width: Val::Percent(100.0),
-                                    height: Val::Vh(4.0),
-                                    justify_content: JustifyContent::Center,
-                                    align_items: AlignItems::Center,
-                                    border: UiRect::all(UNIVERSAL_BORDER_WIDTH),
-                                    border_radius: BorderRadius::all(Val::Px(6.0)),
-                                    ..default()
-                                },
-                                ui_panels::hoverable_elements::create_hoverable_ui_bundle(
-                                    BorderColor::all(SLATE_800),
-                                    BackgroundColor(SLATE_700.into()),
-                                    BorderColor::all(SLATE_500),
-                                    BackgroundColor(SLATE_600.into()),
-                                ),
-                                children![(
-                                    Text::new(friend.name()),
-                                    TextFont::from_font_size(FontSize::Vh(2.0)),
-                                )],
-                            ))
-                            .observe(
-                                move |_: On<Pointer<Click>>,
-                                 mut commands: Commands,
-                                 user_info: Res<UserSteamInfo>,
-                                 mut state: ResMut<NextState<AppState>>| {
-                                    use bevy_renet::steam::SteamClientTransport;
-
-                                    let Ok(initial_message) = postcard::to_stdvec(
-                                        &NetworkTransmission::InitialConnectionMessage {
-                                            name: user_info.0.friends().name(),
-                                            prefer_spectator: false,
-                                            version_number: VERSION_NUMBER,
-                                        },
-                                    ) else {
-                                        warn!("Could not serialize the clients name.");
-                                        return;
-                                    };
-
-                                    let mut client = RenetClient::new(ConnectionConfig::default());
-
-                                    let transport =
-                                        SteamClientTransport::new(user_info.0.clone(), &friend_id).unwrap();
-
-                                    commands.insert_resource(transport);
-
-                                    state.set(AppState::PreGame);
-
-                                    client.0.send_message(
-                                        DefaultChannel::ReliableOrdered,
-                                        initial_message.into_boxed_slice(),
-                                    );
-
-                                    commands.insert_resource(client);
-                                },
-                            );}
-                });
-
-                for friend in user_info
-                    .friends()
-                    .get_friends(bevy_renet::steam::steamworks::FriendFlags::IMMEDIATE)
-                {
-                    use crate::STEAM_APP_ID;
-
-                    let Some(game) = friend.game_played() else {
-                        continue;
-                    };
-                    if game.game.app_id().0 != STEAM_APP_ID {
-                        continue;
-                    }
-                    let friend_id = friend.id();
-
-                    commands
-                        .spawn((
-                            ChildOf(container_for_name_boxes),
-                            Node {
-                                width: Val::Percent(100.0),
-                                height: Val::Vh(4.0),
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                border: UiRect::all(UNIVERSAL_BORDER_WIDTH),
-                                border_radius: BorderRadius::all(Val::Px(6.0)),
-                                ..default()
-                            },
-                            ui_panels::hoverable_elements::create_hoverable_ui_bundle(
-                                BorderColor::all(SLATE_800),
-                                BackgroundColor(SLATE_700.into()),
-                                BorderColor::all(SLATE_500),
-                                BackgroundColor(SLATE_600.into()),
-                            ),
-                            children![(
-                                Text::new(friend.name()),
-                                TextFont::from_font_size(FontSize::Vh(2.0)),
-                            )],
-                        ))
-                        .observe(
-                            move |_: On<Pointer<Click>>,
-                             mut commands: Commands,
-                             user_info: Res<UserSteamInfo>,
-                             mut state: ResMut<NextState<AppState>>| {
-                                use bevy_renet::steam::SteamClientTransport;
-
-                                let Ok(initial_message) = postcard::to_stdvec(
-                                    &NetworkTransmission::InitialConnectionMessage {
-                                        name: user_info.0.friends().name(),
-                                        prefer_spectator: false,
-                                        version_number: VERSION_NUMBER,
-                                    },
-                                ) else {
-                                    warn!("Could not serialize the clients name.");
-                                    return;
-                                };
-
-                                let mut client = RenetClient::new(ConnectionConfig::default());
-
-                                let transport =
-                                    SteamClientTransport::new(user_info.0.clone(), &friend_id).unwrap();
-
-                                commands.insert_resource(transport);
-
-                                state.set(AppState::PreGame);
-
-                                client.0.send_message(
-                                    DefaultChannel::ReliableOrdered,
-                                    initial_message.into_boxed_slice(),
-                                );
-
-                                commands.insert_resource(client);
-                            },
-                        );
-                }
-            }
         }
     }
 }
@@ -1212,8 +932,6 @@ fn render_pregame_if_server(
     }
 }
 
-pub type PlayerClientIds = PlayerData<u64>;
-
 fn get_client_info(
     mut server: ResMut<RenetServer>,
     mut fully_connected_clients: ResMut<InfoForConnectedClients>,
@@ -1330,59 +1048,3 @@ fn render_client_connection_status_during_pregame(
         }
     }
 }
-
-// #[derive(Debug, Serialize, Deserialize, Clone)]
-// pub struct BoardSetupInstructions {
-//     pub board_size: PresetBoardSizes,
-//     pub player_names: Box<[String]>,
-//     pub you_are_player: Option<u8>,
-//     pub initial_market_tiles: [Box<[u32]>; functional_assets::LOGICAL_MARKETS.len()],
-//     pub initial_special_tiles: Box<[(Box<[u32]>, TileType)]>,
-// }
-
-// pub struct RandomBoardFeatures {
-//     pub initial_market_tiles: [Box<[u32]>; functional_assets::LOGICAL_MARKETS.len()],
-//     pub initial_special_tiles: Box<[(Box<[u32]>, TileType)]>,
-// }
-
-// impl RandomBoardFeatures {
-//     #[inline]
-//     fn new(board_size: PresetBoardSizes) -> Self {
-//         let mut availible_tiles = (0..tiles_on_board(board_size.ring_count())).collect::<Vec<_>>();
-//         let mut rng = rand::rng();
-
-//         let instances_of_each_market = match board_size {
-//             PresetBoardSizes::Small => 1,
-//             PresetBoardSizes::Regular => 2,
-//             PresetBoardSizes::Large => 4,
-//         };
-
-//         let market_tiles = LOGICAL_MARKETS.map(|_| {
-//             (0..instances_of_each_market)
-//                 .map(|_| {
-//                     let index = rng.random_range(0..availible_tiles.len());
-//                     availible_tiles.swap_remove(index)
-//                 })
-//                 .collect::<Box<[_]>>()
-//         });
-
-//         let gold_tiles = (
-//             (0..match board_size {
-//                 PresetBoardSizes::Small => 3,
-//                 PresetBoardSizes::Regular => 5,
-//                 PresetBoardSizes::Large => 10,
-//             })
-//                 .map(|_| {
-//                     let index = rng.random_range(0..availible_tiles.len());
-//                     availible_tiles.swap_remove(index)
-//                 })
-//                 .collect::<Box<[_]>>(),
-//             TileType::Gold,
-//         );
-
-//         RandomBoardFeatures {
-//             initial_market_tiles: market_tiles,
-//             initial_special_tiles: Box::new([gold_tiles]),
-//         }
-//     }
-// }

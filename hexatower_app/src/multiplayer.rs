@@ -13,13 +13,16 @@ use crate::{
     OperatingPlayer, VERSION_NUMBER,
     functional_assets::{LOGICAL_MARKETS, LogicalWorld, MAX_VISUAL_PLAYERS, create_board},
     inputs_interface::{ActionInputManager, RequestLog},
-    main_menu::{PlayerClientIds, PresetBoardSizes},
+    main_menu::PresetBoardSizes,
 };
 
 pub struct MultiplayerPlugin;
 
 impl Plugin for MultiplayerPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(feature = "steam")]
+        app.init_resource::<UserSteamInfo>();
+
         app.add_observer(sd_execute_action.run_if(resource_exists_and_equals(
             MultiplayerNetworkingMode::SingleDevice,
         )));
@@ -40,12 +43,31 @@ impl Plugin for MultiplayerPlugin {
     }
 }
 
+#[cfg(feature = "steam")]
+const STEAM_APP_ID: u32 = 480;
+
+/// This resource will exist throughout the entirety of the app's life.
+#[cfg(feature = "steam")]
+#[derive(Resource)]
+pub struct UserSteamInfo(bevy_renet::steam::steamworks::Client);
+
+#[cfg(feature = "steam")]
+impl Default for UserSteamInfo {
+    fn default() -> Self {
+        Self(bevy_renet::steam::steamworks::Client::init_app(STEAM_APP_ID).unwrap())
+    }
+}
+#[cfg(not(feature = "steam"))]
+pub const HOST_CLIENT_ID: u64 = 2144552;
+
 #[derive(Debug, Resource, PartialEq, Clone, Copy)]
 pub enum MultiplayerNetworkingMode {
     SingleDevice,
     HostPlayer,
     Client,
 }
+
+pub type PlayerClientIds = core_game_logic::players::PlayerData<u64>;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum NetworkTransmission {
@@ -238,8 +260,7 @@ pub fn hp_start_game(
     board_size: Res<PresetBoardSizes>,
     mut commands: Commands,
     mut asset_server: ResMut<AssetServer>,
-    connected_clients: Res<ConnectedClients>,
-    is_spectator: Option<Res<IsSpectator>>,
+    server_users: Res<UsersOfServer>,
 ) {
     const _: () = {
         assert!(MAX_VISUAL_PLAYERS >= 1);
@@ -247,13 +268,28 @@ pub fn hp_start_game(
 
     let mut players_added = 0;
 
-    let player_names: Box<[String]> = connected_clients
-        .slice()
-        .iter()
-        .filter(|client| !client.perfer_spectator)
-        .take(MAX_VISUAL_PLAYERS as usize - is_spectator.is_some() as usize)
-        .map(|client| client.name.clone())
-        .collect::<_>();
+    let host = &server_users.host;
+
+    let player_names: Box<[String]> = if server_users.host.prefer_spectator {
+        server_users
+            .clients
+            .iter()
+            .filter(|client| !client.data.prefer_spectator)
+            .take(MAX_VISUAL_PLAYERS as usize)
+            .map(|client| client.data.name.clone())
+            .collect::<_>()
+    } else {
+        std::iter::once(host.name.clone())
+            .chain(
+                server_users
+                    .clients
+                    .iter()
+                    .filter(|client| !client.data.prefer_spectator)
+                    .take(MAX_VISUAL_PLAYERS as usize - 1)
+                    .map(|client| client.data.name.clone()),
+            )
+            .collect::<_>()
+    };
 
     let random_features = RandomBoardFeatures::new(*board_size);
 
@@ -263,7 +299,7 @@ pub fn hp_start_game(
         BoardSetupInstructions {
             board_size: *board_size,
             player_names: player_names.clone(),
-            you_are_player: if is_spectator.is_some() {
+            you_are_player: if host.prefer_spectator {
                 None
             } else {
                 players_added += 1;
@@ -275,15 +311,16 @@ pub fn hp_start_game(
     );
 
     for FullyConnectedClient {
-        client_id,
-        perfer_spectator: prefer_spectator,
-        ..
-    } in &connected_clients.0
+        data: UserData {
+            prefer_spectator, ..
+        },
+        id,
+    } in &server_users.clients
     {
         if *prefer_spectator || players_added >= MAX_VISUAL_PLAYERS {
             // connect them as a spectator
             server.send_message(
-                *client_id,
+                *id,
                 DefaultChannel::ReliableOrdered,
                 postcard::to_stdvec(&NetworkTransmission::StartGame(BoardSetupInstructions {
                     board_size: *board_size,
@@ -297,7 +334,7 @@ pub fn hp_start_game(
         } else {
             //connect them as a client
             server.send_message(
-                *client_id,
+                *id,
                 DefaultChannel::ReliableOrdered,
                 postcard::to_stdvec(&NetworkTransmission::StartGame(BoardSetupInstructions {
                     board_size: *board_size,
@@ -353,26 +390,25 @@ fn hp_ends_turn(
     Ok(())
 }
 
-#[derive(Debug, Resource, Default)]
-pub struct ConnectedClients(Vec<FullyConnectedClient>);
-
-impl ConnectedClients {
-    #[inline]
-    pub fn slice(&self) -> &[FullyConnectedClient] {
-        &self.0
-    }
+#[derive(Debug, Resource)]
+pub struct UsersOfServer {
+    host: UserData,
+    clients: Vec<FullyConnectedClient>,
 }
-
 #[derive(Debug)]
-pub struct FullyConnectedClient {
-    pub name: String,
-    client_id: u64,
-    pub perfer_spectator: bool,
+struct UserData {
+    name: String,
+    prefer_spectator: bool,
+}
+#[derive(Debug)]
+struct FullyConnectedClient {
+    data: UserData,
+    id: u64,
 }
 
 fn hp_server(
     mut server: ResMut<RenetServer>,
-    mut connected_clients: ResMut<ConnectedClients>,
+    mut connected_clients: ResMut<UsersOfServer>,
     mut request_log: Option<ResMut<RequestLog>>,
     mut effects_queue: Option<ResMut<crate::inputs_interface::EffectsQueue>>,
     mut log_world: Option<ResMut<LogicalWorld>>,
@@ -384,14 +420,14 @@ fn hp_server(
             bevy_renet::renet::ServerEvent::ClientConnected { .. } => (),
             bevy_renet::renet::ServerEvent::ClientDisconnected { client_id, .. } => {
                 let Some(client_index) = connected_clients
-                    .0
+                    .clients
                     .iter()
-                    .position(|client| client.client_id == client_id)
+                    .position(|&FullyConnectedClient { id, .. }| id == client_id)
                 else {
                     continue;
                 };
 
-                connected_clients.0.swap_remove(client_index);
+                connected_clients.clients.swap_remove(client_index);
 
                 let Some(players) = players.as_ref() else {
                     continue;
@@ -442,10 +478,12 @@ fn hp_server(
                         server.disconnect(id);
                         continue;
                     }
-                    connected_clients.0.push(FullyConnectedClient {
-                        name,
-                        client_id: id,
-                        perfer_spectator: prefer_spectator,
+                    connected_clients.clients.push(FullyConnectedClient {
+                        data: UserData {
+                            name,
+                            prefer_spectator,
+                        },
+                        id,
                     });
 
                     server.send_message(
