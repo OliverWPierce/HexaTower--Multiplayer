@@ -18,12 +18,9 @@ use bevy_renet::renet::{ConnectionConfig, DefaultChannel};
 use bevy_renet::{RenetClient, RenetServer};
 use serde::{Deserialize, Serialize};
 
-use crate::VERSION_NUMBER;
+use crate::{VERSION_NUMBER, multiplayer};
 
 use crate::cameras::{MainMenuCam, spawn_main_menu_cam};
-use crate::functional_assets::create_board;
-#[cfg(not(feature = "steam"))]
-use crate::multiplayer::HOST_CLIENT_ID;
 use crate::multiplayer::{IsSpectator, NetworkTransmission, UserData, UsersOfServer};
 use crate::{
     AppState,
@@ -60,25 +57,11 @@ impl Plugin for MainMenuAndLobbyPluggin {
 
         app.add_systems(
             Update,
-            render_client_connection_status_during_pregame.run_if(
-                in_state(AppState::PreGame).and_then(resource_exists_and_changed::<RenetClient>),
-            ),
-        );
-
-        app.add_systems(
-            Update,
             render_pregame_if_server.run_if(
                 in_state(AppState::PreGame).and_then(
                     resource_exists::<RenetServer>
                         .and_then(resource_exists_and_changed::<UsersOfServer>),
                 ),
-            ),
-        );
-
-        app.add_systems(
-            Update,
-            get_client_info.run_if(
-                in_state(AppState::PreGame).and_then(resource_exists_and_changed::<RenetServer>),
             ),
         );
     }
@@ -767,14 +750,16 @@ fn render_pregame_if_server(
 
     let mut player_count = 0;
 
-    for &crate::multiplayer::FullyConnectedClient {
-        name,
-        perfer_spectator: prefer_spectator,
+    for crate::multiplayer::FullyConnectedClient {
+        data: UserData {
+            name,
+            prefer_spectator,
+        },
         ..
-    } in users_of_server.
+    } in users_of_server.clients()
     {
         commands.spawn((
-            ChildOf(if prefer_spectator {
+            ChildOf(if *prefer_spectator {
                 spectator_name_displaybox
             } else {
                 player_count += 1;
@@ -808,131 +793,13 @@ fn render_pregame_if_server(
                     TextFont::from_font_size(BUTTON_TEXT_SIZE),
                 )],
             ))
-            .observe(
-                |_: On<Pointer<Click>>,
-                 mut server: ResMut<RenetServer>,
-                 client_info: Res<ConnectedClients>,
-                 board_size: Res<PresetBoardSizes>,
-                 mut commands: Commands| {
-                    let mut player_names = Vec::new();
-                    let mut player_client_ids = Vec::new();
-
-                    for &FullyConnectedClient {
-                        name,
-                        client_id,
-                        is_spectator,
-                    } in client_info.slice()
-                    {
-                        if !is_spectator {
-                            player_names.push(name.clone());
-                            player_client_ids.push(*client_id);
-                        }
-                    }
-
-                    let player_names = player_names.into_boxed_slice();
-                    let player_client_ids = player_client_ids.into_boxed_slice();
-
-                    let random_board_generation_info = RandomBoardFeatures::new(*board_size);
-
-                    for client in server.clients_id() {
-                        let start_game_transmission =
-                            NetworkTransmission::StartGame(BoardSetupInstructions {
-                                board_size: *board_size,
-                                player_names: player_names.clone(),
-                                you_are_player: player_client_ids
-                                    .iter()
-                                    .enumerate()
-                                    .find(|(_, client_id)| client == **client_id)
-                                    .map(|(index, _)| index as u8),
-                                initial_market_tiles: random_board_generation_info
-                                    .initial_market_tiles
-                                    .clone(),
-                                initial_special_tiles: random_board_generation_info
-                                    .initial_special_tiles
-                                    .clone(),
-                            });
-
-                        server.send_message(
-                            client,
-                            DefaultChannel::ReliableOrdered,
-                            postcard::to_stdvec(&start_game_transmission).unwrap(),
-                        );
-                    }
-
-                    commands.insert_resource(PlayerClientIds::new(player_client_ids));
-                },
-            );
+            .observe(multiplayer::hp_start_game::<Pointer<Click>>);
     } else {
         commands.spawn((
             ChildOf(background_node.entity()),
             Text::new("Register at least two players to start the game."),
             TextFont::from_font_size(HEADER_SIZE),
         ));
-    }
-}
-
-fn get_client_info(
-    mut server: ResMut<RenetServer>,
-    mut fully_connected_clients: ResMut<InfoForConnectedClients>,
-) {
-    for client_id in server.clients_id() {
-        if fully_connected_clients
-            .0
-            .iter()
-            .find(
-                |FullyConnectedClient {
-                     client_id: connected_client_id,
-                     ..
-                 }| *connected_client_id == client_id,
-            )
-            .is_none()
-        {
-            while let Some(message) =
-                server.receive_message(client_id, DefaultChannel::ReliableOrdered)
-            {
-                let Ok(NetworkTransmission::InitialConnectionMessage {
-                    name,
-                    prefer_spectator: is_spectator,
-                    version_number,
-                }) = postcard::from_bytes::<NetworkTransmission>(&message)
-                else {
-                    warn!(
-                        "Received unexpected message from client with id {}. Either it could not be deserialized, or it was of an unexpected discriminant for this stage of the app's life.)",
-                        client_id
-                    );
-                    continue;
-                };
-
-                info!(
-                    "Received message from {} with client_id {}",
-                    name, client_id
-                );
-
-                if version_number != VERSION_NUMBER {
-                    warn!(
-                        "Received initial connection message from client with id {}, but they were using a different version of the game.",
-                        client_id
-                    );
-                    todo!()
-                }
-
-                fully_connected_clients.0.push(FullyConnectedClient {
-                    name,
-                    client_id,
-                    is_spectator,
-                });
-
-                let confirmation_message =
-                    postcard::to_stdvec(&NetworkTransmission::ConnectionConfirmationMessage)
-                        .unwrap();
-
-                server.send_message(
-                    client_id,
-                    DefaultChannel::ReliableOrdered,
-                    confirmation_message,
-                );
-            }
-        }
     }
 }
 
@@ -947,45 +814,6 @@ fn render_pre_game_if_client(
         Text::new("Connecting to server..."),
         TextFont::from_font_size(HEADER_SIZE),
     ));
-}
-
-fn render_client_connection_status_during_pregame(
-    mut commands: Commands,
-    background_node: Single<Entity, With<MenusBackgroundNode>>,
-    networking_mode: Res<MultiplayerNetworkingMode>,
-    mut client: ResMut<RenetClient>,
-    mut asset_server: ResMut<AssetServer>,
-    mut state: ResMut<NextState<AppState>>,
-) {
-    while let Some(message) = client.receive_message(DefaultChannel::ReliableOrdered) {
-        if let Ok(transmission) = postcard::from_bytes::<NetworkTransmission>(&message) {
-            match transmission {
-                NetworkTransmission::ConnectionConfirmationMessage => {
-                    if *networking_mode == MultiplayerNetworkingMode::HostPlayer {
-                        println!("Host player/spectator is connected.");
-                        continue;
-                    }
-
-                    commands.entity(background_node.entity()).despawn_children();
-
-                    commands.spawn((
-                        ChildOf(background_node.entity()),
-                        Text::new("Waiting on host to start the game."),
-                        TextFont::from_font_size(HEADER_SIZE),
-                    ));
-                }
-                NetworkTransmission::StartGame(instructions) => {
-                    state.set(AppState::InGame);
-                    commands.entity(background_node.entity()).despawn();
-                    create_board(&mut commands, &mut asset_server, instructions).unwrap()
-                }
-                NetworkTransmission::ActionDone(..) => unreachable!(),
-                NetworkTransmission::InitialConnectionMessage { .. } => {
-                    unreachable!()
-                }
-            }
-        }
-    }
 }
 
 impl ClickThroughSelector for IsSpectator {

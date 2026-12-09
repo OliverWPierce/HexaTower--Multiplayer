@@ -251,8 +251,8 @@ impl RandomBoardFeatures {
 }
 
 /// This is intended to be used as an entity observer.
-pub fn hp_start_game(
-    _: On<Pointer<Click>>,
+pub fn hp_start_game<T: Event>(
+    _: On<T>,
     mut server: ResMut<RenetServer>,
     board_size: Res<PresetBoardSizes>,
     mut commands: Commands,
@@ -396,11 +396,11 @@ pub struct UsersOfServer {
 
 impl UsersOfServer {
     #[inline]
-    fn host_name(&self) -> String {
-        self.host_name
+    pub fn host_name(&self) -> &String {
+        &self.host_name
     }
 
-    fn clients(&self) -> &[FullyConnectedClient] {
+    pub fn clients(&self) -> &[FullyConnectedClient] {
         &self.clients
     }
 }
@@ -424,8 +424,8 @@ pub struct UserData {
 pub struct IsSpectator(pub bool);
 
 #[derive(Debug)]
-struct FullyConnectedClient {
-    data: UserData,
+pub struct FullyConnectedClient {
+    pub data: UserData,
     id: u64,
 }
 
