@@ -25,6 +25,14 @@ pub struct RequestLog {
 
 impl RequestLog {
     #[inline]
+    pub fn new(start_state: BoardSetupInstructions) -> Self {
+        RequestLog {
+            starting_state: start_state,
+            actions: Vec::new(),
+        }
+    }
+
+    #[inline]
     pub fn write(&mut self, request: BackendRequest) {
         self.actions.push(request);
     }

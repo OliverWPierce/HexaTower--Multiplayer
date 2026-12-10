@@ -18,7 +18,7 @@ use thiserror::Error;
 
 use crate::{
     OperatingPlayer,
-    inputs_interface::{ActionInputManager, EffectsQueue, NextEffectStartsIn},
+    inputs_interface::{ActionInputManager, EffectsQueue, NextEffectStartsIn, RequestLog},
     multiplayer::BoardSetupInstructions,
     vis_pieces::visual_piece_archetypes_storage::{BasePlatesDirectory, VisualPieceArchetype},
 };
@@ -35,6 +35,8 @@ pub fn create_board(
     asset_server: &mut AssetServer,
     instructions: BoardSetupInstructions,
 ) -> Result<(), BevyError> {
+    commands.insert_resource(RequestLog::new(instructions.clone()));
+
     let player_names = PlayerNames::new(instructions.player_names);
 
     let (logical_world, change_log) = CreationParameters {

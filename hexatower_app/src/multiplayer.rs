@@ -32,8 +32,8 @@ impl Plugin for MultiplayerPlugin {
         app.add_observer(hp_acts.run_if(resource_exists::<RenetServer>));
         app.add_observer(hp_ends_turn.run_if(resource_exists::<RenetServer>));
 
-        app.add_observer(cl_act);
-        app.add_observer(cl_end_turn);
+        app.add_observer(cl_act.run_if(resource_exists::<RenetClient>));
+        app.add_observer(cl_end_turn.run_if(resource_exists::<RenetClient>));
 
         app.add_systems(Update, hp_server.run_if(resource_exists::<RenetServer>));
         app.add_systems(
