@@ -511,6 +511,7 @@ fn render_parameters_screen_if_not_joining_game(
                      server_address: Single<&EditableText, With<ServerIpAdressCollectionNode>>,
                      name: Single<&EditableText, With<GamertagCollectionNode>>,
                      client_address: Single<&EditableText, With<ClientIpAdressCollectionNode>>,
+                     is_spectator: Res<IsSpectator>,
                      mut state: ResMut<NextState<AppState>>| {
                         if name.value().into_iter().len() > 15 {
                             warn!("Client's name is too long.");
@@ -520,7 +521,7 @@ fn render_parameters_screen_if_not_joining_game(
                         let Ok(initial_message) =
                             postcard::to_stdvec(&NetworkTransmission::InitialConnectionMessage {
                                 name: name.value().to_string(),
-                                prefer_spectator: false,
+                                prefer_spectator: is_spectator.0,
                                 version_number: VERSION_NUMBER,
                             })
                         else {

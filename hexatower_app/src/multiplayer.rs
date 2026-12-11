@@ -154,7 +154,12 @@ fn hp_acts(
     mut effects_queue: ResMut<crate::inputs_interface::EffectsQueue>,
     mut server: ResMut<RenetServer>,
     mut request_log: ResMut<RequestLog>,
+    is_spectator: Res<IsSpectator>,
 ) -> Result<(), BevyError> {
+    if is_spectator.0 {
+        return Ok(());
+    }
+
     let Some(request): Option<RequestType> = loaded_action.as_ref().into() else {
         warn!("Tried to execute an action while none was loaded.");
         return Ok(());
@@ -359,7 +364,12 @@ fn hp_ends_turn(
     mut effects_queue: ResMut<crate::inputs_interface::EffectsQueue>,
     mut server: ResMut<RenetServer>,
     mut request_log: ResMut<RequestLog>,
+    is_spectator: Res<IsSpectator>,
 ) -> Result<(), BevyError> {
+    if is_spectator.0 {
+        return Ok(());
+    }
+
     match try_consume_request(
         BackendRequest {
             acting_player: actor.0,
@@ -438,6 +448,8 @@ fn hp_server(
     mut effects_queue: Option<ResMut<crate::inputs_interface::EffectsQueue>>,
     mut log_world: Option<ResMut<LogicalWorld>>,
     mut loaded_action: Option<ResMut<ActionInputManager>>,
+    mut operating_player: Option<ResMut<OperatingPlayer>>,
+    spectator: Res<IsSpectator>,
     players: Option<Res<PlayerClientIds>>,
 ) {
     while let Some(event) = server.get_event() {
@@ -449,6 +461,7 @@ fn hp_server(
                     .iter()
                     .position(|&FullyConnectedClient { id, .. }| id == client_id)
                 else {
+                    warn!("An unregistered client disconected from the game.");
                     continue;
                 };
 
@@ -544,7 +557,8 @@ fn hp_server(
                     if let Some(log_world) = &mut log_world
                         && let Some(effects_queue) = &mut effects_queue
                         && let Some(request_log) = &mut request_log
-                        && let Some(loaded_action) = &mut loaded_action =>
+                        && let Some(loaded_action) = &mut loaded_action
+                        && let Some(operating_player) = &mut operating_player =>
                 {
                     match try_consume_request(backend_request.clone(), &mut log_world.0) {
                         Ok(change_log) => {
@@ -556,6 +570,9 @@ fn hp_server(
                             loaded_action.clear_action();
                             effects_queue.append(change_log);
                             request_log.write(backend_request);
+                            if spectator.0 {
+                                operating_player.0 = log_world.0.resource::<ActivePlayer>().0;
+                            }
                         }
                         Err(err) => {
                             #[cfg(debug_assertions)]
@@ -585,7 +602,12 @@ fn cl_act(
     mut client: ResMut<RenetClient>,
     mut effects_queue: ResMut<crate::inputs_interface::EffectsQueue>,
     mut request_log: If<ResMut<RequestLog>>,
+    is_spectator: Res<IsSpectator>,
 ) {
+    if is_spectator.0 {
+        return;
+    }
+
     let Some(request): Option<RequestType> = loaded_action.as_ref().into() else {
         warn!("Tried to execute an action while none was loaded.");
         return;
@@ -629,7 +651,12 @@ fn cl_end_turn(
     mut client: ResMut<RenetClient>,
     mut effects_queue: ResMut<crate::inputs_interface::EffectsQueue>,
     mut request_log: If<ResMut<RequestLog>>,
+    is_spectator: Res<IsSpectator>,
 ) {
+    if is_spectator.0 {
+        return;
+    }
+
     match try_consume_request(
         BackendRequest {
             acting_player: actor.0,
@@ -668,7 +695,9 @@ fn cl_receive_message(
     mut request_log: Option<ResMut<RequestLog>>,
     mut effects_queue: Option<ResMut<crate::inputs_interface::EffectsQueue>>,
     mut loaded_action: Option<ResMut<ActionInputManager>>,
+    mut spectator: ResMut<IsSpectator>,
     mut state: ResMut<NextState<crate::AppState>>,
+    mut operating_player: Option<ResMut<OperatingPlayer>>,
 ) -> Result<(), BevyError> {
     while let Some(message) = client.receive_message(DefaultChannel::ReliableOrdered) {
         let Ok(transmission) = postcard::from_bytes::<NetworkTransmission>(&message) else {
@@ -686,6 +715,9 @@ fn cl_receive_message(
                     );
                     continue;
                 }
+
+                spectator.0 = board_setup_instructions.you_are_player.is_none();
+
                 state.set(crate::AppState::InGame);
                 create_board(&mut commands, &mut asset_server, board_setup_instructions)?;
                 return Ok(());
@@ -694,13 +726,17 @@ fn cl_receive_message(
                 if let Some(log_world) = &mut log_world
                     && let Some(effects_queue) = &mut effects_queue
                     && let Some(request_log) = &mut request_log
-                    && let Some(loaded_action) = &mut loaded_action =>
+                    && let Some(loaded_action) = &mut loaded_action
+                    && let Some(operating_player) = &mut operating_player =>
             {
                 match try_consume_request(backend_request.clone(), &mut log_world.0) {
                     Ok(change_log) => {
                         effects_queue.append(change_log);
                         request_log.write(backend_request);
                         loaded_action.clear_action();
+                        if spectator.0 {
+                            operating_player.0 = log_world.0.resource::<ActivePlayer>().0;
+                        }
                     }
                     Err(err) => {
                         #[cfg(debug_assertions)]
