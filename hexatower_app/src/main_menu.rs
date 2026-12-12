@@ -16,6 +16,7 @@ use bevy_renet::netcode::{
 };
 use bevy_renet::renet::{ConnectionConfig, DefaultChannel};
 use bevy_renet::{RenetClient, RenetServer};
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
 use crate::{VERSION_NUMBER, multiplayer};
@@ -73,6 +74,8 @@ const HEADER_SIZE: FontSize = FontSize::Vh(6.0);
 
 const BUTTON_TEXT_SIZE: FontSize = FontSize::Vh(6.0);
 const BUTTON_HEIGHT: Val = Val::Vh(10.0);
+
+const SERVER_ADDRESS: &str = "127.0.0.1:5000";
 
 fn render_main_menu(mut commands: Commands, camera: Single<Entity, With<MainMenuCam>>) {
     let source_node = commands
@@ -190,12 +193,14 @@ fn render_parameters_screen_if_not_joining_game(
 ) {
     commands.entity(background_node.entity()).despawn_children();
 
+    #[cfg(not(feature = "dev_networking_helper"))]
     #[derive(Debug, Component)]
     struct ServerIpAdressCollectionNode;
 
     #[derive(Debug, Component)]
     struct GamertagCollectionNode;
 
+    #[cfg(not(feature = "dev_networking_helper"))]
     #[derive(Debug, Component)]
     struct ClientIpAdressCollectionNode;
 
@@ -207,6 +212,7 @@ fn render_parameters_screen_if_not_joining_game(
                 Text::new("Host Game"),
                 TextFont::from_font_size(HEADER_SIZE),
             ));
+            #[cfg(not(feature = "dev_networking_helper"))]
             commands.spawn((
                 Node {
                     width: Val::Percent(25.0),
@@ -320,13 +326,20 @@ fn render_parameters_screen_if_not_joining_game(
             start_button.observe(
                 |_: On<Pointer<Click>>,
                  mut commands: Commands,
-                 server_adress: Single<&EditableText, With<ServerIpAdressCollectionNode>>,
+                 #[cfg(not(feature = "dev_networking_helper"))] server_adress: Single<
+                    &EditableText,
+                    With<ServerIpAdressCollectionNode>,
+                >,
                  name: Single<&EditableText, With<GamertagCollectionNode>>,
                  mut state: ResMut<NextState<AppState>>| {
+                    #[cfg(not(feature = "dev_networking_helper"))]
                     let Ok(server_addr) = server_adress.value().to_string().parse() else {
                         warn!("Invalid server IP adress");
                         return;
                     };
+
+                    #[cfg(feature = "dev_networking_helper")]
+                    let server_addr = SERVER_ADDRESS.to_string().parse().unwrap();
 
                     if name.value().into_iter().len() > 15 {
                         warn!("Client's name is too long.");
@@ -363,7 +376,7 @@ fn render_parameters_screen_if_not_joining_game(
                 Text::new("Join Game"),
                 TextFont::from_font_size(HEADER_SIZE),
             ));
-
+            #[cfg(not(feature = "dev_networking_helper"))]
             commands.spawn((
                 Node {
                     width: Val::Percent(25.0),
@@ -401,7 +414,7 @@ fn render_parameters_screen_if_not_joining_game(
                     )
                 ],
             ));
-
+            #[cfg(not(feature = "dev_networking_helper"))]
             commands.spawn((
                 Node {
                     width: Val::Percent(25.0),
@@ -508,9 +521,15 @@ fn render_parameters_screen_if_not_joining_game(
                 .observe(
                     |_: On<Pointer<Click>>,
                      mut commands: Commands,
-                     server_address: Single<&EditableText, With<ServerIpAdressCollectionNode>>,
+                     #[cfg(not(feature = "dev_networking_helper"))] server_address: Single<
+                        &EditableText,
+                        With<ServerIpAdressCollectionNode>,
+                    >,
                      name: Single<&EditableText, With<GamertagCollectionNode>>,
-                     client_address: Single<&EditableText, With<ClientIpAdressCollectionNode>>,
+                     #[cfg(not(feature = "dev_networking_helper"))] client_address: Single<
+                        &EditableText,
+                        With<ClientIpAdressCollectionNode>,
+                    >,
                      is_spectator: Res<IsSpectator>,
                      mut state: ResMut<NextState<AppState>>| {
                         if name.value().into_iter().len() > 15 {
@@ -529,17 +548,28 @@ fn render_parameters_screen_if_not_joining_game(
                             return;
                         };
 
+                        #[cfg(not(feature = "dev_networking_helper"))]
                         let Ok(server_addr) = server_address.value().to_string().parse() else {
                             warn!("Invalid IP adress");
                             return;
                         };
 
+                        #[cfg(feature = "dev_networking_helper")]
+                        let server_addr = SERVER_ADDRESS.parse().unwrap();
+
+                        #[cfg(not(feature = "dev_networking_helper"))]
                         let Ok(client_addr) =
                             client_address.value().to_string().parse::<SocketAddr>()
                         else {
                             warn!("Invalid client IP adress");
                             return;
                         };
+
+                        #[cfg(feature = "dev_networking_helper")]
+                        let client_addr =
+                            (format!("127.0.0.1:{}", rand::rng().random_range(5001..9000)))
+                                .parse::<SocketAddr>()
+                                .unwrap();
 
                         let mut client = RenetClient::new(ConnectionConfig::default());
 

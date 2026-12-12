@@ -681,12 +681,13 @@ mod execution_button {
     ) -> Result<(), BevyError> {
         click.propagate(false);
 
-        if let Some(Blocker(message)) =
-            action_blockers(&action_manager, &logical_world, &operating_player)?
-        {
-            warn!(message);
-        } else {
+        let blockers = action_blockers(&action_manager, &logical_world, &operating_player)?;
+
+        if blockers.is_none() {
             commands.trigger(crate::multiplayer::TryExecuteLoadedAction);
+        } else {
+            #[cfg(feature = "detailed_logs")]
+            warn!(blockers.unwrap().0);
         }
 
         Ok(())
