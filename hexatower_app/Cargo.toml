@@ -20,7 +20,7 @@ roman-numerals = "0.4.0"
 steam = ["bevy_renet/steam"]
 detailed_logs = ["core_game_logic/detailed_logs"]
 dev_networking_helper = []
-default = ["dev_networking_helper"]
+default = ["steam"]
 
 [lints.clippy]
 too_many_arguments = "allow"

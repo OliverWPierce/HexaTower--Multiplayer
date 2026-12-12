@@ -4,6 +4,7 @@ use std::net::{SocketAddr, UdpSocket};
 #[cfg(not(feature = "steam"))]
 use std::time::SystemTime;
 
+use crate::{VERSION_NUMBER, multiplayer};
 use bevy::color::palettes::tailwind::*;
 use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
@@ -16,10 +17,9 @@ use bevy_renet::netcode::{
 };
 use bevy_renet::renet::{ConnectionConfig, DefaultChannel};
 use bevy_renet::{RenetClient, RenetServer};
+#[cfg(not(any(feature = "dev_networking_helper", feature = "steam")))]
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
-
-use crate::{VERSION_NUMBER, multiplayer};
 
 use crate::cameras::{MainMenuCam, spawn_main_menu_cam};
 use crate::multiplayer::{IsSpectator, NetworkTransmission, UserData, UsersOfServer};
@@ -39,8 +39,19 @@ impl Plugin for MainMenuAndLobbyPluggin {
         );
         app.add_systems(
             OnEnter(AppState::ParametersScreen),
-            render_parameters_screen_if_not_joining_game,
+            render_parameters_screen,
         );
+
+        #[cfg(feature = "steam")]
+        app.add_systems(
+            Update,
+            update_joinable_players_for_client_joining_through_steam.run_if(
+                in_state(AppState::ParametersScreen).and_then(resource_exists_and_equals(
+                    MultiplayerNetworkingMode::Client,
+                )),
+            ),
+        );
+
         app.add_systems(
             OnEnter(AppState::PreGame),
             render_pregame_if_server.run_if(
@@ -75,6 +86,7 @@ const HEADER_SIZE: FontSize = FontSize::Vh(6.0);
 const BUTTON_TEXT_SIZE: FontSize = FontSize::Vh(6.0);
 const BUTTON_HEIGHT: Val = Val::Vh(10.0);
 
+#[cfg(not(any(feature = "dev_networking_helper", feature = "steam")))]
 const SERVER_ADDRESS: &str = "127.0.0.1:5000";
 
 fn render_main_menu(mut commands: Commands, camera: Single<Entity, With<MainMenuCam>>) {
@@ -186,21 +198,22 @@ fn render_main_menu(mut commands: Commands, camera: Single<Entity, With<MainMenu
 #[derive(Debug, Component)]
 struct MenusBackgroundNode;
 
-fn render_parameters_screen_if_not_joining_game(
+fn render_parameters_screen(
     networking_mode: Res<MultiplayerNetworkingMode>,
     background_node: Single<Entity, With<MenusBackgroundNode>>,
     mut commands: Commands,
 ) {
     commands.entity(background_node.entity()).despawn_children();
 
-    #[cfg(not(feature = "dev_networking_helper"))]
+    #[cfg(not(any(feature = "dev_networking_helper", feature = "steam")))]
     #[derive(Debug, Component)]
     struct ServerIpAdressCollectionNode;
 
+    #[cfg(not(feature = "steam"))]
     #[derive(Debug, Component)]
     struct GamertagCollectionNode;
 
-    #[cfg(not(feature = "dev_networking_helper"))]
+    #[cfg(not(any(feature = "dev_networking_helper", feature = "steam")))]
     #[derive(Debug, Component)]
     struct ClientIpAdressCollectionNode;
 
@@ -212,7 +225,7 @@ fn render_parameters_screen_if_not_joining_game(
                 Text::new("Host Game"),
                 TextFont::from_font_size(HEADER_SIZE),
             ));
-            #[cfg(not(feature = "dev_networking_helper"))]
+            #[cfg(not(any(feature = "dev_networking_helper", feature = "steam")))]
             commands.spawn((
                 Node {
                     width: Val::Percent(25.0),
@@ -234,7 +247,7 @@ fn render_parameters_screen_if_not_joining_game(
                         },
                         ServerIpAdressCollectionNode,
                         BorderColor::from(Color::from(SLATE_700)),
-                        EditableText {
+                        bevy::text::EditableText {
                             visible_width: Some(10.),
                             allow_newlines: false,
                             max_characters: Some(25),
@@ -245,12 +258,13 @@ fn render_parameters_screen_if_not_joining_game(
                             font_size: FontSize::Vh(4.0),
                             ..default()
                         },
-                        TextCursorStyle::default(),
+                        bevy::text::TextCursorStyle::default(),
                         BackgroundColor(SLATE_800.into()),
                     )
                 ],
             ));
 
+            #[cfg(not(feature = "steam"))]
             commands.spawn((
                 Node {
                     width: Val::Percent(25.0),
@@ -272,7 +286,7 @@ fn render_parameters_screen_if_not_joining_game(
                         },
                         GamertagCollectionNode,
                         BorderColor::from(Color::from(SLATE_700)),
-                        EditableText {
+                        bevy::text::EditableText {
                             visible_width: Some(10.),
                             allow_newlines: false,
                             max_characters: Some(15),
@@ -283,7 +297,7 @@ fn render_parameters_screen_if_not_joining_game(
                             font_size: FontSize::Vh(4.0),
                             ..default()
                         },
-                        TextCursorStyle::default(),
+                        bevy::text::TextCursorStyle::default(),
                         BackgroundColor(SLATE_800.into()),
                     )
                 ],
@@ -323,14 +337,15 @@ fn render_parameters_screen_if_not_joining_game(
                 )],
             ));
 
+            #[cfg(not(feature = "steam"))]
             start_button.observe(
                 |_: On<Pointer<Click>>,
                  mut commands: Commands,
                  #[cfg(not(feature = "dev_networking_helper"))] server_adress: Single<
-                    &EditableText,
+                    &bevy::text::EditableText,
                     With<ServerIpAdressCollectionNode>,
                 >,
-                 name: Single<&EditableText, With<GamertagCollectionNode>>,
+                 name: Single<&bevy::text::EditableText, With<GamertagCollectionNode>>,
                  mut state: ResMut<NextState<AppState>>| {
                     #[cfg(not(feature = "dev_networking_helper"))]
                     let Ok(server_addr) = server_adress.value().to_string().parse() else {
@@ -346,21 +361,22 @@ fn render_parameters_screen_if_not_joining_game(
                         return;
                     }
 
-                    let socket = UdpSocket::bind(server_addr).unwrap();
-                    let server_config = ServerConfig {
-                        current_time: SystemTime::now()
-                            .duration_since(SystemTime::UNIX_EPOCH)
+                    let socket = std::net::UdpSocket::bind(server_addr).unwrap();
+                    let server_config = bevy_renet::netcode::ServerConfig {
+                        current_time: std::time::SystemTime::now()
+                            .duration_since(std::time::SystemTime::UNIX_EPOCH)
                             .unwrap(),
                         max_clients: 64,
                         protocol_id: VERSION_NUMBER,
                         public_addresses: vec![server_addr],
-                        authentication: ServerAuthentication::Unsecure,
+                        authentication: bevy_renet::netcode::ServerAuthentication::Unsecure,
                     };
 
                     let host_server = RenetServer::new(ConnectionConfig::default());
                     commands.insert_resource(host_server);
                     let server_transport =
-                        NetcodeServerTransport::new(server_config, socket).unwrap();
+                        bevy_renet::netcode::NetcodeServerTransport::new(server_config, socket)
+                            .unwrap();
                     commands.insert_resource(server_transport);
 
                     commands
@@ -376,235 +392,252 @@ fn render_parameters_screen_if_not_joining_game(
                 Text::new("Join Game"),
                 TextFont::from_font_size(HEADER_SIZE),
             ));
-            #[cfg(not(feature = "dev_networking_helper"))]
-            commands.spawn((
-                Node {
-                    width: Val::Percent(25.0),
-                    height: Val::Vh(7.0),
-                    flex_direction: FlexDirection::Column,
-                    ..default()
-                },
-                ChildOf(background_node.entity()),
-                children![
-                    (
-                        Text::new("IP address and port of host:"),
-                        TextFont::from_font_size(FontSize::Vh(2.0)),
-                    ),
-                    (
-                        Node {
-                            width: Val::Percent(100.0),
-                            border: px(2).all(),
-                            ..Default::default()
-                        },
-                        ServerIpAdressCollectionNode,
-                        BorderColor::from(Color::from(SLATE_700)),
-                        EditableText {
-                            visible_width: Some(10.),
-                            allow_newlines: false,
-                            max_characters: Some(25),
-                            ..Default::default()
-                        },
-                        TextLayout::no_wrap(),
-                        TextFont {
-                            font_size: FontSize::Vh(4.0),
-                            ..default()
-                        },
-                        TextCursorStyle::default(),
-                        BackgroundColor(SLATE_800.into()),
-                    )
-                ],
-            ));
-            #[cfg(not(feature = "dev_networking_helper"))]
-            commands.spawn((
-                Node {
-                    width: Val::Percent(25.0),
-                    height: Val::Vh(7.0),
-                    flex_direction: FlexDirection::Column,
-                    ..default()
-                },
-                ChildOf(background_node.entity()),
-                children![
-                    (
-                        Text::new("IP address and port to receive client messages on:"),
-                        TextFont::from_font_size(FontSize::Vh(2.0)),
-                    ),
-                    (
-                        Node {
-                            width: Val::Percent(100.0),
-                            border: px(2).all(),
-                            ..Default::default()
-                        },
-                        ClientIpAdressCollectionNode,
-                        BorderColor::from(Color::from(SLATE_700)),
-                        EditableText {
-                            visible_width: Some(10.),
-                            allow_newlines: false,
-                            max_characters: Some(25),
-                            ..Default::default()
-                        },
-                        TextLayout::no_wrap(),
-                        TextFont {
-                            font_size: FontSize::Vh(4.0),
-                            ..default()
-                        },
-                        TextCursorStyle::default(),
-                        BackgroundColor(SLATE_800.into()),
-                    )
-                ],
-            ));
-            commands.spawn((
-                Node {
-                    width: Val::Percent(25.0),
-                    height: Val::Vh(7.0),
-                    flex_direction: FlexDirection::Column,
-                    ..default()
-                },
-                ChildOf(background_node.entity()),
-                children![
-                    (
-                        Text::new("Display name. Enter a title fit for a king."),
-                        TextFont::from_font_size(FontSize::Vh(2.0)),
-                    ),
-                    (
-                        Node {
-                            width: Val::Percent(100.0),
-                            border: px(2).all(),
-                            ..Default::default()
-                        },
-                        GamertagCollectionNode,
-                        BorderColor::from(Color::from(SLATE_700)),
-                        EditableText {
-                            visible_width: Some(10.),
-                            allow_newlines: false,
-                            max_characters: Some(15),
-                            ..Default::default()
-                        },
-                        TextLayout::no_wrap(),
-                        TextFont {
-                            font_size: FontSize::Vh(4.0),
-                            ..default()
-                        },
-                        TextCursorStyle::default(),
-                        BackgroundColor(SLATE_800.into()),
-                    )
-                ],
-            ));
 
             let spectator_ui = display_clickthrough_selectors::<IsSpectator>(&mut commands);
             commands
                 .entity(background_node.entity())
                 .add_child(spectator_ui);
 
-            commands
-                .spawn((
-                    ChildOf(background_node.entity()),
+            #[cfg(feature = "steam")]
+            #[cfg(not(feature = "steam"))]
+            {
+                #[cfg(not(feature = "dev_networking_helper"))]
+                commands.spawn((
                     Node {
-                        width: Val::Percent(60.0),
-                        height: BUTTON_HEIGHT,
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(UNIVERSAL_BORDER_WIDTH),
-                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        width: Val::Percent(25.0),
+                        height: Val::Vh(7.0),
+                        flex_direction: FlexDirection::Column,
                         ..default()
                     },
-                    ui_panels::hoverable_elements::create_hoverable_ui_bundle(
-                        BorderColor::all(SLATE_800),
-                        BackgroundColor(SLATE_700.into()),
-                        BorderColor::all(SLATE_500),
-                        BackgroundColor(SLATE_600.into()),
-                    ),
-                    children![(
-                        Text::new("Join"),
-                        TextFont::from_font_size(BUTTON_TEXT_SIZE),
-                    )],
-                ))
-                .observe(
-                    |_: On<Pointer<Click>>,
-                     mut commands: Commands,
-                     #[cfg(not(feature = "dev_networking_helper"))] server_address: Single<
-                        &EditableText,
-                        With<ServerIpAdressCollectionNode>,
-                    >,
-                     name: Single<&EditableText, With<GamertagCollectionNode>>,
-                     #[cfg(not(feature = "dev_networking_helper"))] client_address: Single<
-                        &EditableText,
-                        With<ClientIpAdressCollectionNode>,
-                    >,
-                     is_spectator: Res<IsSpectator>,
-                     mut state: ResMut<NextState<AppState>>| {
-                        if name.value().into_iter().len() > 15 {
-                            warn!("Client's name is too long.");
-                            return;
-                        }
-
-                        let Ok(initial_message) =
-                            postcard::to_stdvec(&NetworkTransmission::InitialConnectionMessage {
-                                name: name.value().to_string(),
-                                prefer_spectator: is_spectator.0,
-                                version_number: VERSION_NUMBER,
-                            })
-                        else {
-                            warn!("Could not serialize the clients name.");
-                            return;
-                        };
-
-                        #[cfg(not(feature = "dev_networking_helper"))]
-                        let Ok(server_addr) = server_address.value().to_string().parse() else {
-                            warn!("Invalid IP adress");
-                            return;
-                        };
-
-                        #[cfg(feature = "dev_networking_helper")]
-                        let server_addr = SERVER_ADDRESS.parse().unwrap();
-
-                        #[cfg(not(feature = "dev_networking_helper"))]
-                        let Ok(client_addr) =
-                            client_address.value().to_string().parse::<SocketAddr>()
-                        else {
-                            warn!("Invalid client IP adress");
-                            return;
-                        };
-
-                        #[cfg(feature = "dev_networking_helper")]
-                        let client_addr =
-                            (format!("127.0.0.1:{}", rand::rng().random_range(5001..9000)))
-                                .parse::<SocketAddr>()
-                                .unwrap();
-
-                        let mut client = RenetClient::new(ConnectionConfig::default());
-
-                        let time = SystemTime::now()
-                            .duration_since(SystemTime::UNIX_EPOCH)
-                            .unwrap();
-
-                        let authentication = ClientAuthentication::Unsecure {
-                            server_addr,
-                            client_id: rand::random::<u64>(),
-                            user_data: None,
-                            protocol_id: VERSION_NUMBER,
-                        };
-
-                        let socket = UdpSocket::bind(client_addr).unwrap();
-                        let current_time = time;
-
-                        let transport =
-                            NetcodeClientTransport::new(current_time, authentication, socket)
-                                .unwrap();
-
-                        commands.insert_resource(transport);
-
-                        state.set(AppState::PreGame);
-
-                        client.0.send_message(
-                            DefaultChannel::ReliableOrdered,
-                            initial_message.into_boxed_slice(),
-                        );
-
-                        commands.insert_resource(client);
+                    ChildOf(background_node.entity()),
+                    children![
+                        (
+                            Text::new("IP address and port of host:"),
+                            TextFont::from_font_size(FontSize::Vh(2.0)),
+                        ),
+                        (
+                            Node {
+                                width: Val::Percent(100.0),
+                                border: px(2).all(),
+                                ..Default::default()
+                            },
+                            ServerIpAdressCollectionNode,
+                            BorderColor::from(Color::from(SLATE_700)),
+                            EditableText {
+                                visible_width: Some(10.),
+                                allow_newlines: false,
+                                max_characters: Some(25),
+                                ..Default::default()
+                            },
+                            TextLayout::no_wrap(),
+                            TextFont {
+                                font_size: FontSize::Vh(4.0),
+                                ..default()
+                            },
+                            TextCursorStyle::default(),
+                            BackgroundColor(SLATE_800.into()),
+                        )
+                    ],
+                ));
+                #[cfg(not(feature = "dev_networking_helper"))]
+                commands.spawn((
+                    Node {
+                        width: Val::Percent(25.0),
+                        height: Val::Vh(7.0),
+                        flex_direction: FlexDirection::Column,
+                        ..default()
                     },
-                );
+                    ChildOf(background_node.entity()),
+                    children![
+                        (
+                            Text::new("IP address and port to receive client messages on:"),
+                            TextFont::from_font_size(FontSize::Vh(2.0)),
+                        ),
+                        (
+                            Node {
+                                width: Val::Percent(100.0),
+                                border: px(2).all(),
+                                ..Default::default()
+                            },
+                            ClientIpAdressCollectionNode,
+                            BorderColor::from(Color::from(SLATE_700)),
+                            EditableText {
+                                visible_width: Some(10.),
+                                allow_newlines: false,
+                                max_characters: Some(25),
+                                ..Default::default()
+                            },
+                            TextLayout::no_wrap(),
+                            TextFont {
+                                font_size: FontSize::Vh(4.0),
+                                ..default()
+                            },
+                            TextCursorStyle::default(),
+                            BackgroundColor(SLATE_800.into()),
+                        )
+                    ],
+                ));
+                commands.spawn((
+                    Node {
+                        width: Val::Percent(25.0),
+                        height: Val::Vh(7.0),
+                        flex_direction: FlexDirection::Column,
+                        ..default()
+                    },
+                    ChildOf(background_node.entity()),
+                    children![
+                        (
+                            Text::new("Display name. Enter a title fit for a king."),
+                            TextFont::from_font_size(FontSize::Vh(2.0)),
+                        ),
+                        (
+                            Node {
+                                width: Val::Percent(100.0),
+                                border: px(2).all(),
+                                ..Default::default()
+                            },
+                            GamertagCollectionNode,
+                            BorderColor::from(Color::from(SLATE_700)),
+                            EditableText {
+                                visible_width: Some(10.),
+                                allow_newlines: false,
+                                max_characters: Some(15),
+                                ..Default::default()
+                            },
+                            TextLayout::no_wrap(),
+                            TextFont {
+                                font_size: FontSize::Vh(4.0),
+                                ..default()
+                            },
+                            TextCursorStyle::default(),
+                            BackgroundColor(SLATE_800.into()),
+                        )
+                    ],
+                ));
+
+                commands
+                    .spawn((
+                        ChildOf(background_node.entity()),
+                        Node {
+                            width: Val::Percent(60.0),
+                            height: BUTTON_HEIGHT,
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(UNIVERSAL_BORDER_WIDTH),
+                            border_radius: BorderRadius::all(Val::Px(6.0)),
+                            ..default()
+                        },
+                        ui_panels::hoverable_elements::create_hoverable_ui_bundle(
+                            BorderColor::all(SLATE_800),
+                            BackgroundColor(SLATE_700.into()),
+                            BorderColor::all(SLATE_500),
+                            BackgroundColor(SLATE_600.into()),
+                        ),
+                        children![(
+                            Text::new("Join"),
+                            TextFont::from_font_size(BUTTON_TEXT_SIZE),
+                        )],
+                    ))
+                    .observe(
+                        |_: On<Pointer<Click>>,
+                         mut commands: Commands,
+                         #[cfg(not(feature = "dev_networking_helper"))] server_address: Single<
+                            &EditableText,
+                            With<ServerIpAdressCollectionNode>,
+                        >,
+                         name: Single<&EditableText, With<GamertagCollectionNode>>,
+                         #[cfg(not(feature = "dev_networking_helper"))] client_address: Single<
+                            &EditableText,
+                            With<ClientIpAdressCollectionNode>,
+                        >,
+                         is_spectator: Res<IsSpectator>,
+                         mut state: ResMut<NextState<AppState>>| {
+                            if name.value().into_iter().len() > 15 {
+                                warn!("Client's name is too long.");
+                                return;
+                            }
+
+                            let Ok(initial_message) = postcard::to_stdvec(
+                                &NetworkTransmission::InitialConnectionMessage {
+                                    name: name.value().to_string(),
+                                    prefer_spectator: is_spectator.0,
+                                    version_number: VERSION_NUMBER,
+                                },
+                            ) else {
+                                warn!("Could not serialize the clients name.");
+                                return;
+                            };
+
+                            #[cfg(not(feature = "dev_networking_helper"))]
+                            let Ok(server_addr) = server_address.value().to_string().parse() else {
+                                warn!("Invalid IP adress");
+                                return;
+                            };
+
+                            #[cfg(feature = "dev_networking_helper")]
+                            let server_addr = SERVER_ADDRESS.parse().unwrap();
+
+                            #[cfg(not(feature = "dev_networking_helper"))]
+                            let Ok(client_addr) =
+                                client_address.value().to_string().parse::<SocketAddr>()
+                            else {
+                                warn!("Invalid client IP adress");
+                                return;
+                            };
+
+                            #[cfg(feature = "dev_networking_helper")]
+                            let client_addr =
+                                (format!("127.0.0.1:{}", rand::rng().random_range(5001..9000)))
+                                    .parse::<SocketAddr>()
+                                    .unwrap();
+
+                            let mut client = RenetClient::new(ConnectionConfig::default());
+
+                            let time = SystemTime::now()
+                                .duration_since(SystemTime::UNIX_EPOCH)
+                                .unwrap();
+
+                            let authentication = ClientAuthentication::Unsecure {
+                                server_addr,
+                                client_id: rand::random::<u64>(),
+                                user_data: None,
+                                protocol_id: VERSION_NUMBER,
+                            };
+
+                            let socket = UdpSocket::bind(client_addr).unwrap();
+                            let current_time = time;
+
+                            let transport =
+                                NetcodeClientTransport::new(current_time, authentication, socket)
+                                    .unwrap();
+
+                            commands.insert_resource(transport);
+
+                            state.set(AppState::PreGame);
+
+                            client.0.send_message(
+                                DefaultChannel::ReliableOrdered,
+                                initial_message.into_boxed_slice(),
+                            );
+
+                            commands.insert_resource(client);
+                        },
+                    );
+            }
         }
     }
+}
+#[cfg(feature = "steam")]
+#[derive(Debug, Component)]
+struct FriendsPlayingContainer;
+
+#[cfg(feature = "steam")]
+fn update_joinable_players_for_client_joining_through_steam(
+    container: Single<Entity, With<FriendsPlayingContainer>>,
+    mut commands: Commands,
+) {
+
+    //list friends
 }
 
 pub trait ClickThroughSelector: Resource<Mutability = Mutable> + Default {
