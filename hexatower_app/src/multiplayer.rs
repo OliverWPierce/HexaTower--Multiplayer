@@ -65,7 +65,14 @@ pub enum MultiplayerNetworkingMode {
     Client,
 }
 
-pub type PlayerClientIds = core_game_logic::players::PlayerData<u64>;
+#[derive(Debug, Resource)]
+struct PlayerClientIds(Vec<NetworkIdAndPlayerIdRelation>);
+
+#[derive(Debug)]
+struct NetworkIdAndPlayerIdRelation {
+    network_id: u64,
+    player_id: u8,
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum NetworkTransmission {
@@ -314,6 +321,8 @@ pub fn hp_start_game<T: Event>(
 
     state.set(crate::AppState::InGame);
 
+    let mut player_networking_client_ids = PlayerClientIds(Vec::new());
+
     for FullyConnectedClient {
         data: UserData {
             prefer_spectator, ..
@@ -344,15 +353,22 @@ pub fn hp_start_game<T: Event>(
                     board_size: *board_size,
                     player_names: player_names.clone(),
                     you_are_player: Some(players_added),
-
                     initial_market_tiles: random_features.initial_market_tiles.clone(),
                     initial_special_tiles: random_features.initial_special_tiles.clone(),
                 }))
                 .unwrap(),
             );
+            player_networking_client_ids
+                .0
+                .push(NetworkIdAndPlayerIdRelation {
+                    network_id: *id,
+                    player_id: players_added,
+                });
             players_added += 1;
         }
     }
+
+    commands.insert_resource(player_networking_client_ids);
     Ok(())
 }
 
@@ -450,12 +466,15 @@ fn hp_server(
     mut loaded_action: Option<ResMut<ActionInputManager>>,
     mut operating_player: Option<ResMut<OperatingPlayer>>,
     spectator: Res<IsSpectator>,
-    players: Option<Res<PlayerClientIds>>,
+    mut player_network_ids: Option<ResMut<PlayerClientIds>>,
 ) {
     while let Some(event) = server.get_event() {
         match event {
             bevy_renet::renet::ServerEvent::ClientConnected { .. } => (),
             bevy_renet::renet::ServerEvent::ClientDisconnected { client_id, .. } => {
+                #[cfg(debug_assertions)]
+                info!("Client disconected.");
+
                 let Some(client_index) = connected_clients
                     .clients
                     .iter()
@@ -467,26 +486,40 @@ fn hp_server(
 
                 connected_clients.clients.swap_remove(client_index);
 
-                let Some(players) = players.as_ref() else {
+                let Some(players) = &mut player_network_ids else {
                     continue;
                 };
 
                 let Some(log_world) = log_world.as_ref() else {
                     warn!(
-                        "Server is running, but there is no coexistance between player data exists in the frontend and the logical world."
+                        "Server is running, but there is no coexistance between the player networking id the logical world."
                     );
                     continue;
                 };
 
-                let Some(player) =
-                    players.find_id(|player_client_id| *player_client_id == client_id)
+                let Some(position) = players
+                    .0
+                    .iter()
+                    .position(|id_relation| id_relation.network_id == client_id)
                 else {
+                    continue;
+                };
+
+                let player_id = players.0[position].player_id;
+
+                players.0.swap_remove(position);
+                let Ok(player_id) = log_world.0.resource::<PlayerDirectory>().make_id(player_id)
+                else {
+                    debug_assert!(
+                        false,
+                        "A client was listed as having a player ID that was not in the network/player id relation."
+                    );
                     continue;
                 };
 
                 if core_game_logic::players::compute_player_state(
                     &log_world.0,
-                    *log_world.0.resource::<PlayerDirectory>().get(player),
+                    *log_world.0.resource::<PlayerDirectory>().get(player_id),
                 ) == core_game_logic::players::LifeState::Dead
                 {
                     continue;

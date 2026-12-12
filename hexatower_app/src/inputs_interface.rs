@@ -261,7 +261,7 @@ fn maybe_display_effect(
 
     if timer.0.is_finished() {
         if let Some(effect) = effects_queue.0.pop_front() {
-            #[cfg(debug_assertions)]
+            #[cfg(feature = "detailed_logs")]
             println!("Displaying effect {effect:?}");
 
             commands.insert_resource(EffectToDisplay(effect));

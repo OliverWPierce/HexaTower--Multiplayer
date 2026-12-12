@@ -8,3 +8,7 @@ anyhow = "1.0"
 bevy = "0.19"
 thiserror = "2.0"
 serde = { version = "1", features = ["derive"] }
+
+[features]
+detailed_logs = []
+default = []

@@ -711,6 +711,7 @@ pub fn try_consume_request(
         }
     }
 
+    #[cfg(feature = "detailed_logs")]
     println!("Change log is as follows {:?}", log);
 
     Ok(log)
