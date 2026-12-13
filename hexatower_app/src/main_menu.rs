@@ -1,28 +1,17 @@
 use std::marker::PhantomData;
-#[cfg(not(feature = "steam"))]
-use std::net::{SocketAddr, UdpSocket};
-#[cfg(not(feature = "steam"))]
-use std::time::SystemTime;
 
+#[cfg(feature = "steam")]
+use crate::multiplayer::ClientSteamInfoBeforeNetworkingEstablished;
 use crate::{VERSION_NUMBER, multiplayer};
 use bevy::color::palettes::tailwind::*;
 use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
-#[cfg(not(feature = "steam"))]
-use bevy::text::{EditableText, TextCursorStyle};
-#[cfg(not(feature = "steam"))]
-use bevy_renet::netcode::{
-    ClientAuthentication, NetcodeClientTransport, NetcodeServerTransport, ServerAuthentication,
-    ServerConfig,
-};
-use bevy_renet::renet::{ConnectionConfig, DefaultChannel};
-use bevy_renet::{RenetClient, RenetServer};
-#[cfg(not(any(feature = "dev_networking_helper", feature = "steam")))]
-use rand::RngExt;
+use bevy_renet::RenetServer;
+use bevy_renet::renet::ConnectionConfig;
 use serde::{Deserialize, Serialize};
 
 use crate::cameras::{MainMenuCam, spawn_main_menu_cam};
-use crate::multiplayer::{IsSpectator, NetworkTransmission, UserData, UsersOfServer};
+use crate::multiplayer::{IsSpectator, UserData, UsersOfServer};
 use crate::{
     AppState,
     multiplayer::MultiplayerNetworkingMode,
@@ -82,11 +71,13 @@ impl Plugin for MainMenuAndLobbyPluggin {
 }
 
 const HEADER_SIZE: FontSize = FontSize::Vh(6.0);
-
 const BUTTON_TEXT_SIZE: FontSize = FontSize::Vh(6.0);
 const BUTTON_HEIGHT: Val = Val::Vh(10.0);
 
-#[cfg(not(any(feature = "dev_networking_helper", feature = "steam")))]
+#[cfg(all(feature = "steam", feature = "dev_networking_helper"))]
+compile_error!("Features for steam and dev_networking_helper are mutually exclusive.");
+
+#[cfg(feature = "dev_networking_helper")]
 const SERVER_ADDRESS: &str = "127.0.0.1:5000";
 
 fn render_main_menu(mut commands: Commands, camera: Single<Entity, With<MainMenuCam>>) {
@@ -213,10 +204,6 @@ fn render_parameters_screen(
     #[derive(Debug, Component)]
     struct GamertagCollectionNode;
 
-    #[cfg(not(any(feature = "dev_networking_helper", feature = "steam")))]
-    #[derive(Debug, Component)]
-    struct ClientIpAdressCollectionNode;
-
     match *networking_mode {
         MultiplayerNetworkingMode::SingleDevice => todo!(),
         MultiplayerNetworkingMode::HostPlayer => {
@@ -337,6 +324,44 @@ fn render_parameters_screen(
                 )],
             ));
 
+            #[cfg(feature = "steam")]
+            {
+                start_button.observe(
+                    |_: On<Pointer<Click>>,
+                     mut commands: Commands,
+                     mut state: ResMut<NextState<AppState>>| {
+                        use bevy_renet::steam::SteamServerConfig;
+
+                        use crate::functional_assets::MAX_VISUAL_PLAYERS;
+
+                        let steam_info = bevy_renet::steam::steamworks::Client::init_app(
+                            multiplayer::STEAM_APP_ID,
+                        )
+                        .unwrap();
+
+                        let name = steam_info.friends().name();
+
+                        commands.insert_resource(UsersOfServer::new_with_host(name));
+
+                        let server_transport = bevy_renet::steam::SteamServerTransport::new(
+                            steam_info,
+                            SteamServerConfig {
+                                max_clients: MAX_VISUAL_PLAYERS as usize,
+                                access_permission: bevy_renet::steam::AccessPermission::FriendsOnly,
+                            },
+                        )
+                        .unwrap();
+
+                        commands.insert_resource(server_transport);
+
+                        let host_server = RenetServer::new(ConnectionConfig::default());
+                        commands.insert_resource(host_server);
+
+                        state.set(AppState::PreGame);
+                    },
+                );
+            }
+
             #[cfg(not(feature = "steam"))]
             start_button.observe(
                 |_: On<Pointer<Click>>,
@@ -399,8 +424,37 @@ fn render_parameters_screen(
                 .add_child(spectator_ui);
 
             #[cfg(feature = "steam")]
+            {
+                commands.spawn((
+                    ChildOf(background_node.entity()),
+                    Text::new("Joinable Friends"),
+                    TextFont::from_font_size(HEADER_SIZE),
+                ));
+
+                commands.spawn((
+                    ChildOf(background_node.entity()),
+                    FriendsPlayingContainer,
+                    Node {
+                        width: Val::Percent(90.0),
+                        scrollbar_width: 5.0,
+                        flex_direction: FlexDirection::Column,
+                        overflow: Overflow::scroll_y(),
+                        ..default()
+                    },
+                ));
+
+                commands.insert_resource(ClientSteamInfoBeforeNetworkingEstablished(
+                    bevy_renet::steam::steamworks::Client::init_app(multiplayer::STEAM_APP_ID)
+                        .unwrap(),
+                ));
+            }
+
             #[cfg(not(feature = "steam"))]
             {
+                #[cfg(not(feature = "dev_networking_helper"))]
+                #[derive(Debug, Component)]
+                struct ClientIpAdressCollectionNode;
+
                 #[cfg(not(feature = "dev_networking_helper"))]
                 commands.spawn((
                     Node {
@@ -423,7 +477,7 @@ fn render_parameters_screen(
                             },
                             ServerIpAdressCollectionNode,
                             BorderColor::from(Color::from(SLATE_700)),
-                            EditableText {
+                            bevy::text::EditableText {
                                 visible_width: Some(10.),
                                 allow_newlines: false,
                                 max_characters: Some(25),
@@ -434,7 +488,7 @@ fn render_parameters_screen(
                                 font_size: FontSize::Vh(4.0),
                                 ..default()
                             },
-                            TextCursorStyle::default(),
+                            bevy::text::TextCursorStyle::default(),
                             BackgroundColor(SLATE_800.into()),
                         )
                     ],
@@ -461,7 +515,7 @@ fn render_parameters_screen(
                             },
                             ClientIpAdressCollectionNode,
                             BorderColor::from(Color::from(SLATE_700)),
-                            EditableText {
+                            bevy::text::EditableText {
                                 visible_width: Some(10.),
                                 allow_newlines: false,
                                 max_characters: Some(25),
@@ -472,7 +526,7 @@ fn render_parameters_screen(
                                 font_size: FontSize::Vh(4.0),
                                 ..default()
                             },
-                            TextCursorStyle::default(),
+                            bevy::text::TextCursorStyle::default(),
                             BackgroundColor(SLATE_800.into()),
                         )
                     ],
@@ -498,7 +552,7 @@ fn render_parameters_screen(
                             },
                             GamertagCollectionNode,
                             BorderColor::from(Color::from(SLATE_700)),
-                            EditableText {
+                            bevy::text::EditableText {
                                 visible_width: Some(10.),
                                 allow_newlines: false,
                                 max_characters: Some(15),
@@ -509,7 +563,7 @@ fn render_parameters_screen(
                                 font_size: FontSize::Vh(4.0),
                                 ..default()
                             },
-                            TextCursorStyle::default(),
+                            bevy::text::TextCursorStyle::default(),
                             BackgroundColor(SLATE_800.into()),
                         )
                     ],
@@ -542,23 +596,27 @@ fn render_parameters_screen(
                         |_: On<Pointer<Click>>,
                          mut commands: Commands,
                          #[cfg(not(feature = "dev_networking_helper"))] server_address: Single<
-                            &EditableText,
+                            &bevy::text::EditableText,
                             With<ServerIpAdressCollectionNode>,
                         >,
-                         name: Single<&EditableText, With<GamertagCollectionNode>>,
+                         name: Single<&bevy::text::EditableText, With<GamertagCollectionNode>>,
                          #[cfg(not(feature = "dev_networking_helper"))] client_address: Single<
-                            &EditableText,
+                            &bevy::text::EditableText,
                             With<ClientIpAdressCollectionNode>,
                         >,
                          is_spectator: Res<IsSpectator>,
                          mut state: ResMut<NextState<AppState>>| {
+                            #[cfg(feature = "dev_networking_helper")]
+                            #[cfg(feature = "dev_networking_helper")]
+                            use rand::RngExt;
+
                             if name.value().into_iter().len() > 15 {
                                 warn!("Client's name is too long.");
                                 return;
                             }
 
                             let Ok(initial_message) = postcard::to_stdvec(
-                                &NetworkTransmission::InitialConnectionMessage {
+                                &multiplayer::NetworkTransmission::InitialConnectionMessage {
                                     name: name.value().to_string(),
                                     prefer_spectator: is_spectator.0,
                                     version_number: VERSION_NUMBER,
@@ -578,45 +636,51 @@ fn render_parameters_screen(
                             let server_addr = SERVER_ADDRESS.parse().unwrap();
 
                             #[cfg(not(feature = "dev_networking_helper"))]
-                            let Ok(client_addr) =
-                                client_address.value().to_string().parse::<SocketAddr>()
+                            let Ok(client_addr) = client_address
+                                .value()
+                                .to_string()
+                                .parse::<std::net::SocketAddr>()
                             else {
                                 warn!("Invalid client IP adress");
                                 return;
                             };
-
                             #[cfg(feature = "dev_networking_helper")]
                             let client_addr =
                                 (format!("127.0.0.1:{}", rand::rng().random_range(5001..9000)))
-                                    .parse::<SocketAddr>()
+                                    .parse::<std::net::SocketAddr>()
                                     .unwrap();
 
-                            let mut client = RenetClient::new(ConnectionConfig::default());
+                            let mut client =
+                                bevy_renet::RenetClient::new(ConnectionConfig::default());
 
-                            let time = SystemTime::now()
-                                .duration_since(SystemTime::UNIX_EPOCH)
+                            let time = std::time::SystemTime::now()
+                                .duration_since(std::time::SystemTime::UNIX_EPOCH)
                                 .unwrap();
 
-                            let authentication = ClientAuthentication::Unsecure {
-                                server_addr,
-                                client_id: rand::random::<u64>(),
-                                user_data: None,
-                                protocol_id: VERSION_NUMBER,
-                            };
+                            let authentication =
+                                bevy_renet::netcode::ClientAuthentication::Unsecure {
+                                    server_addr,
+                                    client_id: rand::random::<u64>(),
+                                    user_data: None,
+                                    protocol_id: VERSION_NUMBER,
+                                };
 
-                            let socket = UdpSocket::bind(client_addr).unwrap();
+                            let socket = std::net::UdpSocket::bind(client_addr).unwrap();
                             let current_time = time;
 
-                            let transport =
-                                NetcodeClientTransport::new(current_time, authentication, socket)
-                                    .unwrap();
+                            let transport = bevy_renet::netcode::NetcodeClientTransport::new(
+                                current_time,
+                                authentication,
+                                socket,
+                            )
+                            .unwrap();
 
                             commands.insert_resource(transport);
 
                             state.set(AppState::PreGame);
 
                             client.0.send_message(
-                                DefaultChannel::ReliableOrdered,
+                                bevy_renet::renet::DefaultChannel::ReliableOrdered,
                                 initial_message.into_boxed_slice(),
                             );
 
@@ -634,10 +698,91 @@ struct FriendsPlayingContainer;
 #[cfg(feature = "steam")]
 fn update_joinable_players_for_client_joining_through_steam(
     container: Single<Entity, With<FriendsPlayingContainer>>,
+    steam_info: Res<ClientSteamInfoBeforeNetworkingEstablished>,
+    client_prefers_spectator: Res<IsSpectator>,
     mut commands: Commands,
 ) {
+    let client_prefers_spectator = client_prefers_spectator.0;
 
-    //list friends
+    commands.entity(container.entity()).despawn_children();
+
+    for friend in steam_info
+        .0
+        .friends()
+        .get_friends(bevy_renet::steam::steamworks::FriendFlags::IMMEDIATE)
+    {
+        use multiplayer::STEAM_APP_ID;
+
+        // let Some(game) = friend.game_played() else {
+        //     continue;
+        // };
+        // if game.game.app_id().0 != STEAM_APP_ID {
+        //     continue;
+        // }
+
+        let friend_id = friend.id();
+
+        commands
+            .spawn((
+                ChildOf(container.entity()),
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Vh(4.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border: UiRect::all(UNIVERSAL_BORDER_WIDTH),
+                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                    ..default()
+                },
+                ui_panels::hoverable_elements::create_hoverable_ui_bundle(
+                    BorderColor::all(SLATE_800),
+                    BackgroundColor(SLATE_700.into()),
+                    BorderColor::all(SLATE_500),
+                    BackgroundColor(SLATE_600.into()),
+                ),
+                children![(
+                    Text::new(friend.name()),
+                    TextFont::from_font_size(FontSize::Vh(2.0)),
+                )],
+            ))
+            .observe(
+                move |_: On<Pointer<Click>>,
+                      mut commands: Commands,
+                      user_info: Res<ClientSteamInfoBeforeNetworkingEstablished>,
+                      mut state: ResMut<NextState<AppState>>| {
+                    use bevy_renet::steam::SteamClientTransport;
+
+                    let Ok(initial_message) = postcard::to_stdvec(
+                        &multiplayer::NetworkTransmission::InitialConnectionMessage {
+                            name: user_info.0.friends().name(),
+                            prefer_spectator: client_prefers_spectator,
+                            version_number: VERSION_NUMBER,
+                        },
+                    ) else {
+                        warn!("Could not serialize the clients name.");
+                        return;
+                    };
+
+                    let mut client = bevy_renet::RenetClient::new(ConnectionConfig::default());
+                    let steam_client = user_info.0.clone();
+
+                    commands.remove_resource::<ClientSteamInfoBeforeNetworkingEstablished>();
+
+                    let transport = SteamClientTransport::new(steam_client, &friend_id).unwrap();
+
+                    commands.insert_resource(transport);
+
+                    state.set(AppState::PreGame);
+
+                    client.0.send_message(
+                        bevy_renet::renet::DefaultChannel::ReliableOrdered,
+                        initial_message.into_boxed_slice(),
+                    );
+
+                    commands.insert_resource(client);
+                },
+            );
+    }
 }
 
 pub trait ClickThroughSelector: Resource<Mutability = Mutable> + Default {

@@ -20,9 +20,6 @@ pub struct MultiplayerPlugin;
 
 impl Plugin for MultiplayerPlugin {
     fn build(&self, app: &mut App) {
-        #[cfg(feature = "steam")]
-        app.init_resource::<UserSteamInfo>();
-
         app.add_observer(sd_execute_action.run_if(resource_exists_and_equals(
             MultiplayerNetworkingMode::SingleDevice,
         )));
@@ -44,19 +41,12 @@ impl Plugin for MultiplayerPlugin {
 }
 
 #[cfg(feature = "steam")]
-const STEAM_APP_ID: u32 = 480;
+pub const STEAM_APP_ID: u32 = 480;
 
-/// This resource will exist throughout the entirety of the app's life.
+/// This resource will exist only when the steam transport layers have not been established, as those take ownership of the Steam client.
 #[cfg(feature = "steam")]
 #[derive(Resource)]
-pub struct UserSteamInfo(bevy_renet::steam::steamworks::Client);
-
-#[cfg(feature = "steam")]
-impl Default for UserSteamInfo {
-    fn default() -> Self {
-        Self(bevy_renet::steam::steamworks::Client::init_app(STEAM_APP_ID).unwrap())
-    }
-}
+pub struct ClientSteamInfoBeforeNetworkingEstablished(pub bevy_renet::steam::steamworks::Client);
 
 #[derive(Debug, Resource, PartialEq, Clone, Copy)]
 pub enum MultiplayerNetworkingMode {
