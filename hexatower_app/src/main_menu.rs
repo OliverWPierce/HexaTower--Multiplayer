@@ -442,7 +442,6 @@ fn render_parameters_screen(
                         ..default()
                     },
                 ));
-
                 commands.insert_resource(ClientSteamInfoBeforeNetworkingEstablished(
                     bevy_renet::steam::steamworks::Client::init_app(multiplayer::STEAM_APP_ID)
                         .unwrap(),
@@ -752,6 +751,8 @@ fn update_joinable_players_for_client_joining_through_steam(
                       mut state: ResMut<NextState<AppState>>| {
                     use bevy_renet::steam::SteamClientTransport;
 
+                    debug!("Clicked a name!");
+
                     let Ok(initial_message) = postcard::to_stdvec(
                         &multiplayer::NetworkTransmission::InitialConnectionMessage {
                             name: user_info.0.friends().name(),
@@ -778,6 +779,8 @@ fn update_joinable_players_for_client_joining_through_steam(
                         bevy_renet::renet::DefaultChannel::ReliableOrdered,
                         initial_message.into_boxed_slice(),
                     );
+
+                    debug!("Sent initial message to server!");
 
                     commands.insert_resource(client);
                 },

@@ -202,7 +202,11 @@ fn hp_respond_to_server_events(
     mut player_network_ids: Option<ResMut<PlayerClientIds>>,
 ) {
     match **event {
-        bevy_renet::renet::ServerEvent::ClientConnected { .. } => (),
+        bevy_renet::renet::ServerEvent::ClientConnected { .. } =>
+        {
+            #[cfg(debug_assertions)]
+            info!("Client connected.")
+        }
         bevy_renet::renet::ServerEvent::ClientDisconnected { client_id, .. } => {
             #[cfg(debug_assertions)]
             info!("Client disconected.");
