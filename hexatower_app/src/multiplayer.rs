@@ -1,7 +1,7 @@
 // This module details how the Renet Server and Renet Client are to operate. It does not bother with how the main menu establishes initial connections between the players.
 // sd = SingleDevice, hp = Hostplayer, cl = client.
 use bevy::prelude::*;
-use bevy_renet::{RenetClient, RenetServer, renet::DefaultChannel};
+use bevy_renet::{RenetClient, RenetServer, RenetServerEvent, renet::DefaultChannel};
 use core_game_logic::{
     players::{ActivePlayer, PlayerDirectory},
     requests::{BackendRequest, RequestType, try_consume_request},
@@ -23,6 +23,9 @@ impl Plugin for MultiplayerPlugin {
         app.add_observer(sd_execute_action.run_if(resource_exists_and_equals(
             MultiplayerNetworkingMode::SingleDevice,
         )));
+
+        app.add_observer(hp_respond_to_server_events);
+
         app.add_observer(sd_end_turn.run_if(resource_exists_and_equals(
             MultiplayerNetworkingMode::SingleDevice,
         )));
@@ -190,6 +193,74 @@ fn hp_acts(
         ),
     }
     Ok(())
+}
+
+fn hp_respond_to_server_events(
+    event: On<RenetServerEvent>,
+    mut connected_clients: ResMut<UsersOfServer>,
+    log_world: Option<ResMut<LogicalWorld>>,
+    mut player_network_ids: Option<ResMut<PlayerClientIds>>,
+) {
+    match **event {
+        bevy_renet::renet::ServerEvent::ClientConnected { .. } => (),
+        bevy_renet::renet::ServerEvent::ClientDisconnected { client_id, .. } => {
+            #[cfg(debug_assertions)]
+            info!("Client disconected.");
+
+            let Some(client_index) = connected_clients
+                .clients
+                .iter()
+                .position(|&FullyConnectedClient { id, .. }| id == client_id)
+            else {
+                warn!("An unregistered client disconected from the game.");
+                return;
+            };
+
+            connected_clients.clients.swap_remove(client_index);
+
+            let Some(players) = &mut player_network_ids else {
+                return;
+            };
+
+            let Some(log_world) = log_world.as_ref() else {
+                warn!(
+                    "Server is running, but there is no coexistance between the player networking id the logical world."
+                );
+                return;
+            };
+
+            let Some(position) = players
+                .0
+                .iter()
+                .position(|id_relation| id_relation.network_id == client_id)
+            else {
+                return;
+            };
+
+            let player_id = players.0[position].player_id;
+
+            players.0.swap_remove(position);
+            let Ok(player_id) = log_world.0.resource::<PlayerDirectory>().make_id(player_id) else {
+                debug_assert!(
+                    false,
+                    "A client was listed as having a player ID that was not in the network/player id relation."
+                );
+                return;
+            };
+
+            if core_game_logic::players::compute_player_state(
+                &log_world.0,
+                *log_world.0.resource::<PlayerDirectory>().get(player_id),
+            ) == core_game_logic::players::LifeState::Dead
+            {
+                return;
+            }
+
+            todo!(
+                "An actually alive or pre-life player left the game! I must decide what to do in this case."
+            )
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -456,72 +527,7 @@ fn hp_server(
     mut loaded_action: Option<ResMut<ActionInputManager>>,
     mut operating_player: Option<ResMut<OperatingPlayer>>,
     spectator: Res<IsSpectator>,
-    mut player_network_ids: Option<ResMut<PlayerClientIds>>,
 ) {
-    while let Some(event) = server.get_event() {
-        match event {
-            bevy_renet::renet::ServerEvent::ClientConnected { .. } => (),
-            bevy_renet::renet::ServerEvent::ClientDisconnected { client_id, .. } => {
-                #[cfg(debug_assertions)]
-                info!("Client disconected.");
-
-                let Some(client_index) = connected_clients
-                    .clients
-                    .iter()
-                    .position(|&FullyConnectedClient { id, .. }| id == client_id)
-                else {
-                    warn!("An unregistered client disconected from the game.");
-                    continue;
-                };
-
-                connected_clients.clients.swap_remove(client_index);
-
-                let Some(players) = &mut player_network_ids else {
-                    continue;
-                };
-
-                let Some(log_world) = log_world.as_ref() else {
-                    warn!(
-                        "Server is running, but there is no coexistance between the player networking id the logical world."
-                    );
-                    continue;
-                };
-
-                let Some(position) = players
-                    .0
-                    .iter()
-                    .position(|id_relation| id_relation.network_id == client_id)
-                else {
-                    continue;
-                };
-
-                let player_id = players.0[position].player_id;
-
-                players.0.swap_remove(position);
-                let Ok(player_id) = log_world.0.resource::<PlayerDirectory>().make_id(player_id)
-                else {
-                    debug_assert!(
-                        false,
-                        "A client was listed as having a player ID that was not in the network/player id relation."
-                    );
-                    continue;
-                };
-
-                if core_game_logic::players::compute_player_state(
-                    &log_world.0,
-                    *log_world.0.resource::<PlayerDirectory>().get(player_id),
-                ) == core_game_logic::players::LifeState::Dead
-                {
-                    continue;
-                }
-
-                todo!(
-                    "An actually alive or pre-life player left the game! I must decide what to do in this case."
-                )
-            }
-        }
-    }
-
     for id in server.clients_id() {
         while let Some(message) = server.receive_message(id, DefaultChannel::ReliableOrdered) {
             let Ok(transmission) = postcard::from_bytes::<NetworkTransmission>(&message) else {
