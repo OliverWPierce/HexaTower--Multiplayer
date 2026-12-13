@@ -527,11 +527,17 @@ fn hp_server(
     mut loaded_action: Option<ResMut<ActionInputManager>>,
     mut operating_player: Option<ResMut<OperatingPlayer>>,
     spectator: Res<IsSpectator>,
+    mut player_id_with_network_ids: Option<ResMut<PlayerClientIds>>,
 ) {
-    for id in server.clients_id() {
-        while let Some(message) = server.receive_message(id, DefaultChannel::ReliableOrdered) {
+    for message_from_client_id in server.clients_id() {
+        while let Some(message) =
+            server.receive_message(message_from_client_id, DefaultChannel::ReliableOrdered)
+        {
             let Ok(transmission) = postcard::from_bytes::<NetworkTransmission>(&message) else {
-                warn!("Could not deserialize message from client {:?}", id);
+                warn!(
+                    "Could not deserialize message from client {:?}",
+                    message_from_client_id
+                );
                 continue;
             };
 
@@ -542,7 +548,7 @@ fn hp_server(
                     version_number,
                 } => {
                     if version_number != VERSION_NUMBER {
-                        server.disconnect(id);
+                        server.disconnect(message_from_client_id);
                         continue;
                     }
                     connected_clients.clients.push(FullyConnectedClient {
@@ -550,11 +556,11 @@ fn hp_server(
                             name,
                             prefer_spectator,
                         },
-                        id,
+                        id: message_from_client_id,
                     });
 
                     server.send_message(
-                        id,
+                        message_from_client_id,
                         DefaultChannel::ReliableOrdered,
                         postcard::to_stdvec(&NetworkTransmission::ConnectionConfirmationMessage)
                             .unwrap(),
@@ -562,7 +568,7 @@ fn hp_server(
 
                     if let Some(request_log) = &request_log {
                         server.send_message(
-                            id,
+                            message_from_client_id,
                             DefaultChannel::ReliableOrdered,
                             postcard::to_stdvec(&NetworkTransmission::StartGame(
                                 request_log.starting_state().clone(),
@@ -572,7 +578,7 @@ fn hp_server(
 
                         request_log.slice().iter().for_each(|backend_request| {
                             server.send_message(
-                                id,
+                                message_from_client_id,
                                 DefaultChannel::ReliableOrdered,
                                 postcard::to_stdvec(&NetworkTransmission::ActionDone(
                                     backend_request.clone(),
@@ -587,12 +593,31 @@ fn hp_server(
                         && let Some(effects_queue) = &mut effects_queue
                         && let Some(request_log) = &mut request_log
                         && let Some(loaded_action) = &mut loaded_action
-                        && let Some(operating_player) = &mut operating_player =>
+                        && let Some(operating_player) = &mut operating_player
+                        && let Some(player_id_with_network_ids) = &player_id_with_network_ids =>
                 {
+                    if let Some(x) = player_id_with_network_ids
+                        .0
+                        .iter()
+                        .find(|network_id| network_id.network_id == message_from_client_id)
+                    {
+                        if x.player_id != backend_request.acting_player.id() {
+                            panic!(
+                                "Server/client desync. Client {} requested to accomplish the following action {:?} which the server found to be invalid because it thought the client was a different player than the client claimed to be.",
+                                message_from_client_id, backend_request
+                            );
+                        }
+                    } else {
+                        panic!(
+                            "Server/client desync. Client {} requested to accomplish the following action {:?} which the server found to be invalid because the client is not a player.",
+                            message_from_client_id, backend_request
+                        );
+                    }
+
                     match try_consume_request(backend_request.clone(), &mut log_world.0) {
                         Ok(change_log) => {
                             server.broadcast_message_except(
-                                id,
+                                message_from_client_id,
                                 DefaultChannel::ReliableOrdered,
                                 message,
                             );
@@ -607,10 +632,10 @@ fn hp_server(
                             #[cfg(debug_assertions)]
                             panic!(
                                 "Server/client desync. Client {} requested to accomplish the following action {:?} which the server found to be invalid according to this error {:?}.",
-                                id, backend_request, err
+                                message_from_client_id, backend_request, err
                             );
                             #[cfg(not(debug_assertions))]
-                            server.disconnect(id);
+                            server.disconnect(message_from_client_id);
                         }
                     }
                 }
