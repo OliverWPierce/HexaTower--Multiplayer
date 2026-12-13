@@ -202,8 +202,7 @@ fn hp_respond_to_server_events(
     mut player_network_ids: Option<ResMut<PlayerClientIds>>,
 ) {
     match **event {
-        bevy_renet::renet::ServerEvent::ClientConnected { .. } =>
-        {
+        bevy_renet::renet::ServerEvent::ClientConnected { .. } => {
             #[cfg(debug_assertions)]
             info!("Client connected.")
         }
@@ -531,7 +530,7 @@ fn hp_server(
     mut loaded_action: Option<ResMut<ActionInputManager>>,
     mut operating_player: Option<ResMut<OperatingPlayer>>,
     spectator: Res<IsSpectator>,
-    mut player_id_with_network_ids: Option<ResMut<PlayerClientIds>>,
+    player_id_with_network_ids: Option<Res<PlayerClientIds>>,
 ) {
     for message_from_client_id in server.clients_id() {
         while let Some(message) =

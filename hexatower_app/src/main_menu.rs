@@ -425,6 +425,8 @@ fn render_parameters_screen(
 
             #[cfg(feature = "steam")]
             {
+                use std::time::Duration;
+
                 commands.spawn((
                     ChildOf(background_node.entity()),
                     Text::new("Joinable Friends"),
@@ -446,6 +448,10 @@ fn render_parameters_screen(
                     bevy_renet::steam::steamworks::Client::init_app(multiplayer::STEAM_APP_ID)
                         .unwrap(),
                 ));
+                let mut timer = Timer::new(Duration::from_secs_f32(10.0), TimerMode::Repeating);
+                timer.almost_finish();
+
+                commands.insert_resource(RefreshJoinableFriendsListTimer(timer));
             }
 
             #[cfg(not(feature = "steam"))]
@@ -695,12 +701,24 @@ fn render_parameters_screen(
 struct FriendsPlayingContainer;
 
 #[cfg(feature = "steam")]
+#[derive(Debug, Resource)]
+struct RefreshJoinableFriendsListTimer(Timer);
+
+#[cfg(feature = "steam")]
 fn update_joinable_players_for_client_joining_through_steam(
     container: Single<Entity, With<FriendsPlayingContainer>>,
     steam_info: Res<ClientSteamInfoBeforeNetworkingEstablished>,
+    mut timer: ResMut<RefreshJoinableFriendsListTimer>,
     client_prefers_spectator: Res<IsSpectator>,
+    time: Res<Time>,
     mut commands: Commands,
 ) {
+    timer.0.tick(time.delta());
+
+    if !timer.0.is_finished() {
+        return;
+    }
+
     let client_prefers_spectator = client_prefers_spectator.0;
 
     commands.entity(container.entity()).despawn_children();
@@ -712,12 +730,12 @@ fn update_joinable_players_for_client_joining_through_steam(
     {
         use multiplayer::STEAM_APP_ID;
 
-        // let Some(game) = friend.game_played() else {
-        //     continue;
-        // };
-        // if game.game.app_id().0 != STEAM_APP_ID {
-        //     continue;
-        // }
+        let Some(game) = friend.game_played() else {
+            continue;
+        };
+        if game.game.app_id().0 != STEAM_APP_ID {
+            continue;
+        }
 
         let friend_id = friend.id();
 
@@ -751,18 +769,14 @@ fn update_joinable_players_for_client_joining_through_steam(
                       mut state: ResMut<NextState<AppState>>| {
                     use bevy_renet::steam::SteamClientTransport;
 
-                    debug!("Clicked a name!");
-
-                    let Ok(initial_message) = postcard::to_stdvec(
+                    let initial_message = postcard::to_stdvec(
                         &multiplayer::NetworkTransmission::InitialConnectionMessage {
                             name: user_info.0.friends().name(),
                             prefer_spectator: client_prefers_spectator,
                             version_number: VERSION_NUMBER,
                         },
-                    ) else {
-                        warn!("Could not serialize the clients name.");
-                        return;
-                    };
+                    )
+                    .unwrap();
 
                     let mut client = bevy_renet::RenetClient::new(ConnectionConfig::default());
                     let steam_client = user_info.0.clone();
