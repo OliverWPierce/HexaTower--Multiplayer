@@ -1,7 +1,5 @@
 use std::marker::PhantomData;
 
-#[cfg(feature = "steam")]
-use crate::multiplayer::ClientSteamInfoBeforeNetworkingEstablished;
 use crate::{VERSION_NUMBER, multiplayer};
 use bevy::color::palettes::tailwind::*;
 use bevy::ecs::component::Mutable;
@@ -11,7 +9,7 @@ use bevy_renet::renet::ConnectionConfig;
 use serde::{Deserialize, Serialize};
 
 use crate::cameras::{MainMenuCam, spawn_main_menu_cam};
-use crate::multiplayer::{IsSpectator, UserData, UsersOfServer};
+use crate::multiplayer::{IsSpectator, TryEndTurn, UserData, UsersOfServer};
 use crate::{
     AppState,
     multiplayer::MultiplayerNetworkingMode,
@@ -55,6 +53,8 @@ impl Plugin for MainMenuAndLobbyPluggin {
                 MultiplayerNetworkingMode::Client,
             )),
         );
+
+        app.add_observer(foo);
 
         app.add_systems(
             Update,
@@ -326,40 +326,26 @@ fn render_parameters_screen(
 
             #[cfg(feature = "steam")]
             {
-                start_button.observe(
-                    |_: On<Pointer<Click>>,
-                     mut commands: Commands,
-                     mut state: ResMut<NextState<AppState>>| {
-                        use bevy_renet::steam::SteamServerConfig;
+                use core_game_logic::players::PlayerData;
 
-                        use crate::functional_assets::MAX_VISUAL_PLAYERS;
+                start_button.observe(|_: On<Pointer<Click>>, mut world: &mut World| {
+                    use bevy_renet::steam::{SteamServerConfig, SteamServerTransport};
+                    world.insert_resource(RenetServer::new(ConnectionConfig::default()));
 
-                        let steam_info = bevy_renet::steam::steamworks::Client::init_app(
-                            multiplayer::STEAM_APP_ID,
-                        )
-                        .unwrap();
+                    let steam_client = world.non_send::<bevy_renet::steam::steamworks::Client>();
 
-                        let name = steam_info.friends().name();
+                    world.insert_non_send(SteamServerTransport::new(
+                        steam_client.clone(),
+                        SteamServerConfig {
+                            max_clients: 10,
+                            access_permission: bevy_renet::steam::AccessPermission::FriendsOnly,
+                        },
+                    ));
 
-                        commands.insert_resource(UsersOfServer::new_with_host(name));
-
-                        let server_transport = bevy_renet::steam::SteamServerTransport::new(
-                            steam_info,
-                            SteamServerConfig {
-                                max_clients: MAX_VISUAL_PLAYERS as usize,
-                                access_permission: bevy_renet::steam::AccessPermission::FriendsOnly,
-                            },
-                        )
-                        .unwrap();
-
-                        commands.insert_resource(server_transport);
-
-                        let host_server = RenetServer::new(ConnectionConfig::default());
-                        commands.insert_resource(host_server);
-
-                        state.set(AppState::PreGame);
-                    },
-                );
+                    world
+                        .resource_mut::<NextState<AppState>>()
+                        .set(AppState::PreGame);
+                });
             }
 
             #[cfg(not(feature = "steam"))]
@@ -444,10 +430,7 @@ fn render_parameters_screen(
                         ..default()
                     },
                 ));
-                commands.insert_resource(ClientSteamInfoBeforeNetworkingEstablished(
-                    bevy_renet::steam::steamworks::Client::init_app(multiplayer::STEAM_APP_ID)
-                        .unwrap(),
-                ));
+
                 let mut timer = Timer::new(Duration::from_secs_f32(10.0), TimerMode::Repeating);
                 timer.almost_finish();
 
@@ -707,7 +690,7 @@ struct RefreshJoinableFriendsListTimer(Timer);
 #[cfg(feature = "steam")]
 fn update_joinable_players_for_client_joining_through_steam(
     container: Single<Entity, With<FriendsPlayingContainer>>,
-    steam_info: Res<ClientSteamInfoBeforeNetworkingEstablished>,
+    steam_info: NonSend<bevy_renet::steam::steamworks::Client>,
     mut timer: ResMut<RefreshJoinableFriendsListTimer>,
     client_prefers_spectator: Res<IsSpectator>,
     time: Res<Time>,
@@ -724,7 +707,6 @@ fn update_joinable_players_for_client_joining_through_steam(
     commands.entity(container.entity()).despawn_children();
 
     for friend in steam_info
-        .0
         .friends()
         .get_friends(bevy_renet::steam::steamworks::FriendFlags::IMMEDIATE)
     {
@@ -765,13 +747,13 @@ fn update_joinable_players_for_client_joining_through_steam(
             .observe(
                 move |_: On<Pointer<Click>>,
                       mut commands: Commands,
-                      user_info: Res<ClientSteamInfoBeforeNetworkingEstablished>,
+                      steam_client: NonSend<bevy_renet::steam::steamworks::Client>,
                       mut state: ResMut<NextState<AppState>>| {
                     use bevy_renet::steam::SteamClientTransport;
 
                     let initial_message = postcard::to_stdvec(
                         &multiplayer::NetworkTransmission::InitialConnectionMessage {
-                            name: user_info.0.friends().name(),
+                            name: steam_client.friends().name(),
                             prefer_spectator: client_prefers_spectator,
                             version_number: VERSION_NUMBER,
                         },
@@ -779,24 +761,21 @@ fn update_joinable_players_for_client_joining_through_steam(
                     .unwrap();
 
                     let mut client = bevy_renet::RenetClient::new(ConnectionConfig::default());
-                    let steam_client = user_info.0.clone();
 
-                    commands.remove_resource::<ClientSteamInfoBeforeNetworkingEstablished>();
-
-                    let transport = SteamClientTransport::new(steam_client, &friend_id).unwrap();
+                    let transport =
+                        SteamClientTransport::new(steam_client.clone(), &friend_id).unwrap();
 
                     commands.insert_resource(transport);
-
-                    state.set(AppState::PreGame);
 
                     client.0.send_message(
                         bevy_renet::renet::DefaultChannel::ReliableOrdered,
                         initial_message.into_boxed_slice(),
                     );
 
-                    debug!("Sent initial message to server!");
+                    println!("Sent initial message to server!");
 
                     commands.insert_resource(client);
+                    state.set(AppState::PreGame);
                 },
             );
     }
@@ -1099,4 +1078,8 @@ impl ClickThroughSelector for IsSpectator {
         }
         .into()
     }
+}
+
+fn foo(_: On<Pointer<Click>>, world: &mut World) {
+    todo!()
 }

@@ -20,6 +20,19 @@ pub struct MultiplayerPlugin;
 
 impl Plugin for MultiplayerPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(feature = "steam")]
+        {
+            let client = bevy_renet::steam::steamworks::Client::init_app(STEAM_APP_ID).unwrap();
+            client.networking_utils().init_relay_network_access();
+            app.insert_non_send(client);
+
+            fn steam_callbacks(client: NonSend<bevy_renet::steam::steamworks::Client>) {
+                client.run_callbacks();
+            }
+
+            app.add_systems(PreUpdate, steam_callbacks);
+        }
+
         app.add_observer(sd_execute_action.run_if(resource_exists_and_equals(
             MultiplayerNetworkingMode::SingleDevice,
         )));
@@ -45,11 +58,6 @@ impl Plugin for MultiplayerPlugin {
 
 #[cfg(feature = "steam")]
 pub const STEAM_APP_ID: u32 = 480;
-
-/// This resource will exist only when the steam transport layers have not been established, as those take ownership of the Steam client.
-#[cfg(feature = "steam")]
-#[derive(Resource)]
-pub struct ClientSteamInfoBeforeNetworkingEstablished(pub bevy_renet::steam::steamworks::Client);
 
 #[derive(Debug, Resource, PartialEq, Clone, Copy)]
 pub enum MultiplayerNetworkingMode {
@@ -779,6 +787,7 @@ fn cl_receive_message(
                 create_board(&mut commands, &mut asset_server, board_setup_instructions)?;
                 return Ok(());
             }
+
             NetworkTransmission::ActionDone(backend_request)
                 if let Some(log_world) = &mut log_world
                     && let Some(effects_queue) = &mut effects_queue
@@ -801,8 +810,6 @@ fn cl_receive_message(
                             "Server/client desync. Client thought server's transmitted action was invalid. Error was: {:?}.",
                             err
                         );
-                        #[cfg(not(debug_assertions))]
-                        state.set(crate::AppState::MainMenu);
                     }
                 }
             }
