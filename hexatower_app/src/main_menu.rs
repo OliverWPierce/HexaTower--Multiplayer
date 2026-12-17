@@ -9,7 +9,7 @@ use bevy_renet::renet::ConnectionConfig;
 use serde::{Deserialize, Serialize};
 
 use crate::cameras::{MainMenuCam, spawn_main_menu_cam};
-use crate::multiplayer::{IsSpectator, TryEndTurn, UserData, UsersOfServer};
+use crate::multiplayer::{IsSpectator, UserData, UsersOfServer};
 use crate::{
     AppState,
     multiplayer::MultiplayerNetworkingMode,
@@ -53,8 +53,6 @@ impl Plugin for MainMenuAndLobbyPluggin {
                 MultiplayerNetworkingMode::Client,
             )),
         );
-
-        app.add_observer(foo);
 
         app.add_systems(
             Update,
@@ -326,16 +324,19 @@ fn render_parameters_screen(
 
             #[cfg(feature = "steam")]
             {
-                use core_game_logic::players::PlayerData;
-
-                start_button.observe(|_: On<Pointer<Click>>, mut world: &mut World| {
+                start_button.observe(|_: On<Pointer<Click>>, world: &mut World| {
                     use bevy_renet::steam::{SteamServerConfig, SteamServerTransport};
                     world.insert_resource(RenetServer::new(ConnectionConfig::default()));
 
-                    let steam_client = world.non_send::<bevy_renet::steam::steamworks::Client>();
+                    let steam_client = world
+                        .non_send::<bevy_renet::steam::steamworks::Client>()
+                        .clone();
+
+                    let host_name = steam_client.friends().name();
+                    world.insert_resource(UsersOfServer::new_with_host(host_name));
 
                     world.insert_non_send(SteamServerTransport::new(
-                        steam_client.clone(),
+                        steam_client,
                         SteamServerConfig {
                             max_clients: 10,
                             access_permission: bevy_renet::steam::AccessPermission::FriendsOnly,
@@ -1078,8 +1079,4 @@ impl ClickThroughSelector for IsSpectator {
         }
         .into()
     }
-}
-
-fn foo(_: On<Pointer<Click>>, world: &mut World) {
-    todo!()
 }
