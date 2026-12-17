@@ -767,7 +767,6 @@ fn update_joinable_players_for_client_joining_through_steam(
 
                     let transport =
                         SteamClientTransport::new(steam_client.clone(), &friend_id).unwrap();
-
                     commands.insert_resource(transport);
 
                     client.0.send_message(

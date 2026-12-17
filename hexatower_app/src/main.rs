@@ -1,6 +1,5 @@
 use bevy::prelude::*;
 use bevy_obj::ObjPlugin;
-use bevy_renet::{RenetClientPlugin, RenetServerPlugin};
 use core_game_logic::players::PlayerId;
 
 use crate::{
@@ -37,18 +36,8 @@ fn main() {
             VisEffectReactions,
             MainMenuAndLobbyPluggin,
             CameraManagementPlugin,
-            RenetClientPlugin,
-            RenetServerPlugin,
-            #[cfg(not(feature = "steam"))]
-            bevy_renet::netcode::NetcodeClientPlugin,
-            #[cfg(not(feature = "steam"))]
-            bevy_renet::netcode::NetcodeServerPlugin,
-            #[cfg(feature = "steam")]
-            bevy_renet::steam::SteamClientPlugin,
-            #[cfg(feature = "steam")]
-            bevy_renet::steam::SteamServerPlugin,
+            MultiplayerPlugin,
         ))
-        .add_plugins(MultiplayerPlugin)
         .init_state::<AppState>()
         .run();
 }

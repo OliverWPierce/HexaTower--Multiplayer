@@ -1,7 +1,12 @@
 // This module details how the Renet Server and Renet Client are to operate. It does not bother with how the main menu establishes initial connections between the players.
 // sd = SingleDevice, hp = Hostplayer, cl = client.
 use bevy::prelude::*;
-use bevy_renet::{RenetClient, RenetServer, RenetServerEvent, renet::DefaultChannel};
+#[cfg(not(feature = "steam"))]
+use bevy_renet::netcode::{NetcodeClientPlugin, NetcodeServerPlugin};
+use bevy_renet::{
+    RenetClient, RenetClientPlugin, RenetServer, RenetServerEvent, RenetServerPlugin,
+    renet::DefaultChannel,
+};
 use core_game_logic::{
     players::{ActivePlayer, PlayerDirectory},
     requests::{BackendRequest, RequestType, try_consume_request},
@@ -20,8 +25,14 @@ pub struct MultiplayerPlugin;
 
 impl Plugin for MultiplayerPlugin {
     fn build(&self, app: &mut App) {
+        app.add_plugins((RenetClientPlugin, RenetServerPlugin));
+
         #[cfg(feature = "steam")]
         {
+            use bevy_renet::steam::{SteamClientPlugin, SteamServerPlugin};
+
+            app.add_plugins((SteamServerPlugin, SteamClientPlugin));
+
             let client = bevy_renet::steam::steamworks::Client::init_app(STEAM_APP_ID).unwrap();
             client.networking_utils().init_relay_network_access();
             app.insert_non_send(client);
@@ -32,6 +43,9 @@ impl Plugin for MultiplayerPlugin {
 
             app.add_systems(PreUpdate, steam_callbacks);
         }
+
+        #[cfg(not(feature = "steam"))]
+        app.add_plugins((NetcodeClientPlugin, NetcodeServerPlugin));
 
         app.add_observer(sd_execute_action.run_if(resource_exists_and_equals(
             MultiplayerNetworkingMode::SingleDevice,
