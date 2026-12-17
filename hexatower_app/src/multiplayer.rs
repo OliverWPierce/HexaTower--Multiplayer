@@ -35,13 +35,35 @@ impl Plugin for MultiplayerPlugin {
 
             let client = bevy_renet::steam::steamworks::Client::init_app(STEAM_APP_ID).unwrap();
             client.networking_utils().init_relay_network_access();
+
             app.insert_non_send(client);
 
             fn steam_callbacks(client: NonSend<bevy_renet::steam::steamworks::Client>) {
                 client.run_callbacks();
+
+                #[cfg(debug_assertions)]
+                info!("Call back ran!")
             }
 
             app.add_systems(PreUpdate, steam_callbacks);
+
+            #[cfg(debug_assertions)]
+            app.add_systems(
+                Update,
+                (|client: Res<RenetClient>,
+                  steam: NonSend<bevy_renet::steam::steamworks::Client>| {
+                    info!(
+                        "Client is connected (1 = yes, 0 = no): {:?}",
+                        client.is_connected()
+                    );
+
+                    info!(
+                        "Steam networking status: \n {:?}",
+                        steam.networking_utils().detailed_relay_network_status()
+                    )
+                })
+                .run_if(resource_exists::<RenetClient>),
+            );
         }
 
         #[cfg(not(feature = "steam"))]
