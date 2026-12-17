@@ -324,28 +324,30 @@ fn render_parameters_screen(
 
             #[cfg(feature = "steam")]
             {
-                start_button.observe(|_: On<Pointer<Click>>, world: &mut World| {
-                    use bevy_renet::steam::{SteamServerConfig, SteamServerTransport};
-                    world.insert_resource(RenetServer::new(ConnectionConfig::default()));
+                start_button.observe(|_: On<Pointer<Click>>, mut commands: Commands| {
+                    commands.queue(|world: &mut World| {
+                        use bevy_renet::steam::{SteamServerConfig, SteamServerTransport};
+                        world.insert_resource(RenetServer::new(ConnectionConfig::default()));
 
-                    let steam_client = world
-                        .non_send::<bevy_renet::steam::steamworks::Client>()
-                        .clone();
+                        let steam_client = world
+                            .non_send::<bevy_renet::steam::steamworks::Client>()
+                            .clone();
 
-                    let host_name = steam_client.friends().name();
-                    world.insert_resource(UsersOfServer::new_with_host(host_name));
+                        let host_name = steam_client.friends().name();
+                        world.insert_resource(UsersOfServer::new_with_host(host_name));
 
-                    world.insert_non_send(SteamServerTransport::new(
-                        steam_client,
-                        SteamServerConfig {
-                            max_clients: 10,
-                            access_permission: bevy_renet::steam::AccessPermission::FriendsOnly,
-                        },
-                    ));
+                        world.insert_non_send(SteamServerTransport::new(
+                            steam_client,
+                            SteamServerConfig {
+                                max_clients: 10,
+                                access_permission: bevy_renet::steam::AccessPermission::FriendsOnly,
+                            },
+                        ));
 
-                    world
-                        .resource_mut::<NextState<AppState>>()
-                        .set(AppState::PreGame);
+                        world
+                            .resource_mut::<NextState<AppState>>()
+                            .set(AppState::PreGame);
+                    })
                 });
             }
 
