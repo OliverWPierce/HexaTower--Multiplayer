@@ -29,7 +29,7 @@ impl Plugin for MultiplayerPlugin {
 
         #[cfg(feature = "steam")]
         {
-            use bevy_renet::steam::{SteamClientPlugin, SteamServerPlugin};
+            use bevy_renet::steam::{SteamClientPlugin, SteamErrorEvent, SteamServerPlugin};
 
             app.add_plugins((SteamServerPlugin, SteamClientPlugin));
 
@@ -40,12 +40,11 @@ impl Plugin for MultiplayerPlugin {
 
             fn steam_callbacks(client: NonSend<bevy_renet::steam::steamworks::Client>) {
                 client.run_callbacks();
-
-                #[cfg(debug_assertions)]
-                info!("Call back ran!")
             }
 
             app.add_systems(PreUpdate, steam_callbacks);
+
+            app.add_observer(|err: On<SteamErrorEvent>| error!("{:?}", err));
 
             #[cfg(debug_assertions)]
             app.add_systems(
