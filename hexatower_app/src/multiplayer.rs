@@ -51,18 +51,32 @@ impl Plugin for MultiplayerPlugin {
             app.add_systems(
                 Update,
                 (|client: Res<RenetClient>,
-                  steam: NonSend<bevy_renet::steam::steamworks::Client>| {
-                    info!(
-                        "Client is connected (1 = yes, 0 = no): {:?}",
-                        client.is_connected()
-                    );
-
-                    info!(
-                        "Steam networking status: \n {:?}",
-                        steam.networking_utils().detailed_relay_network_status()
-                    )
+                  mut frames: Local<u16>| {
+                    *frames += 1;
+                    if *frames < 180 {
+                        return;
+                    }
+                    *frames = 0;
+                    info!("CLIENT STATUS connecting: {} connected: {}, disconnected: {}, disconnect reason: {:?}", client.is_connecting(), client.is_connected(), client.is_disconnected(), client.disconnect_reason())
                 })
                 .run_if(resource_exists::<RenetClient>),
+            );
+
+            #[cfg(debug_assertions)]
+            app.add_systems(
+                Update,
+                |client: NonSend<bevy_renet::steam::steamworks::Client>, mut frames: Local<u16>| {
+                    *frames += 1;
+                    if *frames < 180 {
+                        return;
+                    }
+                    *frames = 0;
+                    info!("STEAM USER ID: {:?}", client.user().steam_id());
+                    info!(
+                        "STEAM NETWORKING: {:?}",
+                        client.networking_utils().detailed_relay_network_status()
+                    )
+                },
             );
         }
 

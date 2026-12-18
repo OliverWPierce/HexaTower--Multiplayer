@@ -765,6 +765,13 @@ fn update_joinable_players_for_client_joining_through_steam(
 
                     let mut client = bevy_renet::RenetClient::new(ConnectionConfig::default());
 
+                    #[cfg(debug_assertions)]
+                    info!(
+                        "This user {:?} is attempting to connect to {:?}",
+                        steam_client.user().steam_id(),
+                        friend_id
+                    );
+
                     let transport =
                         SteamClientTransport::new(steam_client.clone(), &friend_id).unwrap();
                     commands.insert_resource(transport);
@@ -773,7 +780,7 @@ fn update_joinable_players_for_client_joining_through_steam(
                         bevy_renet::renet::DefaultChannel::ReliableOrdered,
                         initial_message.into_boxed_slice(),
                     );
-
+                    #[cfg(debug_assertions)]
                     println!("Sent initial message to server!");
 
                     commands.insert_resource(client);
