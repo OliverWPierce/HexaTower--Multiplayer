@@ -336,13 +336,17 @@ fn render_parameters_screen(
                         let host_name = steam_client.friends().name();
                         world.insert_resource(UsersOfServer::new_with_host(host_name));
 
-                        world.insert_non_send(SteamServerTransport::new(
-                            steam_client,
-                            SteamServerConfig {
-                                max_clients: 10,
-                                access_permission: bevy_renet::steam::AccessPermission::FriendsOnly,
-                            },
-                        ));
+                        world.insert_non_send(
+                            SteamServerTransport::new(
+                                steam_client,
+                                SteamServerConfig {
+                                    max_clients: 10,
+                                    access_permission:
+                                        bevy_renet::steam::AccessPermission::FriendsOnly,
+                                },
+                            )
+                            .unwrap(),
+                        );
 
                         world
                             .resource_mut::<NextState<AppState>>()
