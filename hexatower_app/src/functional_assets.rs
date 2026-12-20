@@ -18,8 +18,11 @@ use thiserror::Error;
 
 use crate::{
     OperatingPlayer,
-    inputs_interface::{ActionInputManager, EffectsQueue, NextEffectStartsIn, RequestLog},
-    multiplayer::BoardSetupInstructions,
+    inputs_interface::{
+        ActionInputManager, EffectToDisplay, EffectsQueue, NextEffectStartsIn, RequestLog,
+    },
+    main_menu::PresetBoardSizes,
+    multiplayer::{BoardSetupInstructions, IsSpectator},
     vis_pieces::visual_piece_archetypes_storage::{BasePlatesDirectory, VisualPieceArchetype},
 };
 
@@ -29,6 +32,21 @@ pub const MAX_VISUAL_PLAYERS: u8 = 6;
 pub struct SetUpBoard;
 
 pub type PlayerNames = PlayerData<String>;
+
+pub fn destroy_post_main_menu_resources(mut commands: Commands) {
+    commands.remove_resource::<LogicalWorld>();
+    commands.remove_resource::<RequestLog>();
+    commands.remove_resource::<EffectsQueue>();
+    commands.remove_resource::<EffectToDisplay>();
+    commands.remove_resource::<PlayerNames>();
+    commands.remove_resource::<IsSpectator>();
+    commands.remove_resource::<PresetBoardSizes>();
+    commands.remove_resource::<OperatingPlayer>();
+    commands.remove_resource::<PlayerData<Color>>();
+    commands.remove_resource::<BasePlatesDirectory>();
+    commands.remove_resource::<ActionInputManager>();
+    commands.remove_resource::<NextEffectStartsIn>();
+}
 
 pub fn create_board(
     commands: &mut Commands,

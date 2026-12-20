@@ -9,7 +9,7 @@ use crate::{
     inputs_interface::{EffectToDisplay, EffectsQueue, NextEffectStartsIn},
     multiplayer::TryEndTurn,
     ui_panels::{
-        MidPanelLower, MidPanelUpper, UNIVERSAL_BACKGROUND, UNIVERSAL_BORDER, add_description,
+        RightPanelLower, RightPanelUpper, UNIVERSAL_BACKGROUND, UNIVERSAL_BORDER, add_description,
         spawn_basic_ui_layout,
     },
     vis_pieces::visual_piece_archetypes_storage::VisualPieceArchetypeDirectory,
@@ -21,7 +21,7 @@ impl Plugin for Cam3dOverlayPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             OnEnter(AppState::InGame),
-            (effects, spawn_end_turn_button).after(spawn_basic_ui_layout),
+            (effects, spawn_end_turn_and_leave_game_buttons).after(spawn_basic_ui_layout),
         );
 
         app.add_systems(
@@ -44,7 +44,7 @@ impl Plugin for Cam3dOverlayPlugin {
 
 const BORDER_WITDH: Val = Val::Px(3.0);
 
-fn effects(mut commands: Commands, parent: Single<Entity, With<MidPanelUpper>>) {
+fn effects(mut commands: Commands, parent: Single<Entity, With<RightPanelUpper>>) {
     info!("Spawned the UI which appears over the board!");
 
     let overall_panel = commands
@@ -231,7 +231,10 @@ fn describe_effects(
 #[derive(Debug, Component)]
 struct EndTurnDisplay;
 
-fn spawn_end_turn_button(mut commands: Commands, mid_panel: Single<Entity, With<MidPanelLower>>) {
+fn spawn_end_turn_and_leave_game_buttons(
+    mut commands: Commands,
+    mid_panel: Single<Entity, With<RightPanelLower>>,
+) {
     commands
         .spawn((
             Node {
@@ -253,6 +256,27 @@ fn spawn_end_turn_button(mut commands: Commands, mid_panel: Single<Entity, With<
         .observe(|_: On<Pointer<Click>>, mut commands: Commands| -> () {
             commands.trigger(TryEndTurn);
         });
+    commands
+        .spawn((
+            Node {
+                width: Val::Percent(30.0),
+                height: Val::Vh(11.0),
+                border: UiRect::all(BORDER_WITDH),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border_radius: BorderRadius::top_left(Val::Percent(100.0)),
+                ..default()
+            },
+            ChildOf(mid_panel.entity()),
+            BackgroundColor(UNIVERSAL_BACKGROUND),
+            BorderColor::all(UNIVERSAL_BORDER),
+            children![(Text::from("Leave Game"), EndTurnDisplay)],
+        ))
+        .observe(
+            |_: On<Pointer<Click>>, mut state: ResMut<NextState<AppState>>| -> () {
+                state.set(AppState::MainMenu);
+            },
+        );
 }
 
 fn edit_began_turn_text(

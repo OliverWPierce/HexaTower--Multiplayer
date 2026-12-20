@@ -5,6 +5,7 @@ use core_game_logic::{
 };
 
 use crate::{
+    AppState,
     inputs_interface::EffectToDisplay,
     vis_effect_reactions::{
         AnimatedProperty, AnimatedPropertyInterval, AnimatedScale, AnimatedTranslation,
@@ -93,6 +94,7 @@ fn spawn_visuals(
     const SCALE_IN_DUR: f32 = 1.0;
     commands.spawn((
         VisOccupies(tile),
+        DespawnOnEnter(AppState::MainMenu),
         Transform::from_translation(Vec3 {
             x: horizontal_location.x,
             y: 0.0,

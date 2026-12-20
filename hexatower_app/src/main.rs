@@ -51,6 +51,7 @@ pub enum AppState {
     #[default]
     MainMenu,
     ParametersScreen,
-    PreGame,
+    PreGameLobby,
     InGame,
+    EndGame,
 }

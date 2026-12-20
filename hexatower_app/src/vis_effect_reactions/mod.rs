@@ -16,18 +16,13 @@ mod piece_damage_and_heal;
 mod piece_orders;
 mod player_orders;
 
-use crate::{AppState, functional_assets::LogicalWorld, inputs_interface::EffectToDisplay};
+use crate::{functional_assets::LogicalWorld, inputs_interface::EffectToDisplay};
 
 pub struct VisEffectReactions;
 
 impl Plugin for VisEffectReactions {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            (animate_translation, animate_scale).run_if(in_state(AppState::InGame)),
-        );
-
-        app.add_systems(Update, monitor_timers);
+        app.add_systems(Update, (animate_translation, animate_scale, monitor_timers));
 
         app.add_systems(
             Update,

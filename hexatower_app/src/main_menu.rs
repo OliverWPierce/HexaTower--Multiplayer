@@ -15,14 +15,18 @@ use crate::{
     multiplayer::MultiplayerNetworkingMode,
     ui_panels::{self, UNIVERSAL_BACKGROUND, UNIVERSAL_BORDER_WIDTH},
 };
-
+/// Game states progress linearly from main menu -> parameters -> lobby -> in game -> end game. Additionally, any state can return to the main menu at any time.
 pub struct MainMenuAndLobbyPluggin;
 
 impl Plugin for MainMenuAndLobbyPluggin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             OnEnter(AppState::MainMenu),
-            render_main_menu.after(spawn_main_menu_cam),
+            (
+                render_main_menu.after(spawn_main_menu_cam),
+                crate::functional_assets::destroy_post_main_menu_resources
+                    .before(spawn_main_menu_cam),
+            ),
         );
         app.add_systems(
             OnEnter(AppState::ParametersScreen),
@@ -40,7 +44,7 @@ impl Plugin for MainMenuAndLobbyPluggin {
         );
 
         app.add_systems(
-            OnEnter(AppState::PreGame),
+            OnEnter(AppState::PreGameLobby),
             render_pregame_if_server.run_if(
                 resource_exists::<RenetServer>
                     .and_then(resource_exists_and_changed::<UsersOfServer>),
@@ -48,7 +52,7 @@ impl Plugin for MainMenuAndLobbyPluggin {
         );
 
         app.add_systems(
-            OnEnter(AppState::PreGame),
+            OnEnter(AppState::PreGameLobby),
             render_pre_game_if_client.run_if(resource_exists_and_equals(
                 MultiplayerNetworkingMode::Client,
             )),
@@ -57,7 +61,7 @@ impl Plugin for MainMenuAndLobbyPluggin {
         app.add_systems(
             Update,
             render_pregame_if_server.run_if(
-                in_state(AppState::PreGame).and_then(
+                in_state(AppState::PreGameLobby).and_then(
                     resource_exists::<RenetServer>
                         .and_then(resource_exists_and_changed::<UsersOfServer>),
                 ),
@@ -78,6 +82,39 @@ compile_error!("Features for steam and dev_networking_helper are mutually exclus
 #[cfg(feature = "dev_networking_helper")]
 const SERVER_ADDRESS: &str = "127.0.0.1:5000";
 
+#[inline]
+fn return_to_main_menu_button(
+    commands: &mut Commands,
+    parent: Entity,
+    width: Val,
+    height: Val,
+    font: TextFont,
+) {
+    commands
+        .spawn((
+            ChildOf(parent),
+            Node {
+                width,
+                height,
+                justify_content: JustifyContent::Center,
+                align_content: AlignContent::Center,
+                ..default()
+            },
+            ui_panels::hoverable_elements::create_hoverable_ui_bundle(
+                BorderColor::all(SLATE_800),
+                BackgroundColor(SLATE_700.into()),
+                BorderColor::all(SLATE_500),
+                BackgroundColor(SLATE_600.into()),
+            ),
+            children![(Text::new("Return to Main Menu"), font)],
+        ))
+        .observe(
+            |_: On<Pointer<Click>>, mut state: ResMut<NextState<AppState>>| {
+                state.set(AppState::MainMenu);
+            },
+        );
+}
+
 fn render_main_menu(mut commands: Commands, camera: Single<Entity, With<MainMenuCam>>) {
     let source_node = commands
         .spawn((
@@ -92,6 +129,7 @@ fn render_main_menu(mut commands: Commands, camera: Single<Entity, With<MainMenu
             BackgroundColor(UNIVERSAL_BACKGROUND),
             MenusBackgroundNode,
             UiTargetCamera(camera.entity()),
+            DespawnOnEnter(AppState::MainMenu),
         ))
         .id();
 
@@ -350,7 +388,7 @@ fn render_parameters_screen(
 
                         world
                             .resource_mut::<NextState<AppState>>()
-                            .set(AppState::PreGame);
+                            .set(AppState::PreGameLobby);
                     })
                 });
             }
@@ -400,8 +438,16 @@ fn render_parameters_screen(
                     commands
                         .insert_resource(UsersOfServer::new_with_host(name.value().to_string()));
 
-                    state.set(AppState::PreGame);
+                    state.set(AppState::PreGameLobby);
                 },
+            );
+
+            return_to_main_menu_button(
+                &mut commands,
+                background_node.entity(),
+                Val::Percent(25.0),
+                Val::Vh(7.0),
+                TextFont::from_font_size(FontSize::Vh(2.0)),
             );
         }
         MultiplayerNetworkingMode::Client => {
@@ -672,7 +718,7 @@ fn render_parameters_screen(
 
                             commands.insert_resource(transport);
 
-                            state.set(AppState::PreGame);
+                            state.set(AppState::PreGameLobby);
 
                             client.0.send_message(
                                 bevy_renet::renet::DefaultChannel::ReliableOrdered,
@@ -683,6 +729,14 @@ fn render_parameters_screen(
                         },
                     );
             }
+
+            return_to_main_menu_button(
+                &mut commands,
+                background_node.entity(),
+                Val::Percent(25.0),
+                Val::Vh(7.0),
+                TextFont::from_font_size(FontSize::Vh(2.0)),
+            );
         }
     }
 }
@@ -788,7 +842,7 @@ fn update_joinable_players_for_client_joining_through_steam(
                     println!("Sent initial message to server!");
 
                     commands.insert_resource(client);
-                    state.set(AppState::PreGame);
+                    state.set(AppState::PreGameLobby);
                 },
             );
     }
@@ -1046,6 +1100,14 @@ fn render_pregame_if_server(
             TextFont::from_font_size(HEADER_SIZE),
         ));
     }
+
+    return_to_main_menu_button(
+        &mut commands,
+        background_node.entity(),
+        Val::Percent(25.0),
+        Val::Vh(7.0),
+        TextFont::from_font_size(FontSize::Vh(2.0)),
+    );
 }
 
 fn render_pre_game_if_client(
@@ -1059,6 +1121,14 @@ fn render_pre_game_if_client(
         Text::new("Connecting to server..."),
         TextFont::from_font_size(HEADER_SIZE),
     ));
+
+    return_to_main_menu_button(
+        &mut commands,
+        background_node.entity(),
+        Val::Percent(25.0),
+        Val::Vh(7.0),
+        TextFont::from_font_size(FontSize::Vh(2.0)),
+    );
 }
 
 fn client_notify_connection_success(
@@ -1073,6 +1143,14 @@ fn client_notify_connection_success(
         Text::new("Connected. Waiting for host to start the game."),
         TextFont::from_font_size(HEADER_SIZE),
     ));
+
+    return_to_main_menu_button(
+        &mut commands,
+        background_node.entity(),
+        Val::Percent(25.0),
+        Val::Vh(7.0),
+        TextFont::from_font_size(FontSize::Vh(2.0)),
+    );
 }
 
 impl ClickThroughSelector for IsSpectator {

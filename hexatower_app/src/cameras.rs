@@ -77,6 +77,7 @@ pub fn spawn_in_game_cameras_and_lights(mut commands: Commands) {
             ..Default::default()
         },
         InGameCam3d,
+        DespawnOnEnter(AppState::MainMenu),
     ));
 
     commands.spawn((
@@ -88,6 +89,7 @@ pub fn spawn_in_game_cameras_and_lights(mut commands: Commands) {
         },
         IsDefaultUiCamera,
         InGameCam2d,
+        DespawnOnEnter(AppState::MainMenu),
     ));
 
     commands.spawn((
@@ -99,6 +101,7 @@ pub fn spawn_in_game_cameras_and_lights(mut commands: Commands) {
         Transform::default()
             .with_translation(vec3(100.0, 200.0, 300.0))
             .looking_at(Vec3::ZERO, Dir3::Y),
+        DespawnOnEnter(AppState::MainMenu),
     ));
 
     commands.spawn((
@@ -108,6 +111,7 @@ pub fn spawn_in_game_cameras_and_lights(mut commands: Commands) {
             ..default()
         },
         Transform::default().with_translation(vec3(0.0, 3.0, 0.0)),
+        DespawnOnEnter(AppState::MainMenu),
     ));
 }
 
@@ -115,7 +119,19 @@ pub fn spawn_in_game_cameras_and_lights(mut commands: Commands) {
 pub struct MainMenuCam;
 
 pub fn spawn_main_menu_cam(mut commands: Commands) {
-    commands.spawn((Camera2d, MainMenuCam, DespawnOnEnter(AppState::InGame)));
+    commands.spawn((
+        Camera2d,
+        MainMenuCam,
+        DespawnWhen::<AppState>::new(|transition: &StateTransitionEvent<AppState>| {
+            if let Some(entered_state) = transition.entered
+                && (entered_state == AppState::InGame || entered_state == AppState::MainMenu)
+            {
+                true
+            } else {
+                false
+            }
+        }),
+    ));
 }
 
 fn move_3d_cam(

@@ -77,6 +77,7 @@ fn spawn_tiles_and_initialize_inficators(
 
     commands.spawn((
         Transform::default(),
+        DespawnOnEnter(AppState::MainMenu),
         Mesh3d(asset_server.load("elligible_direction_indicator.obj")),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: AMBER_700.into(),
@@ -105,6 +106,7 @@ fn spawn_tiles_and_initialize_inficators(
                     z: horizontal_location.y,
                 }),
                 InheritedVisibility::VISIBLE,
+                DespawnOnEnter(AppState::MainMenu),
                 children![WorldAssetRoot(tile_models.basic.clone()),],
             ))
             .id();
@@ -113,6 +115,7 @@ fn spawn_tiles_and_initialize_inficators(
 
         commands.spawn((
             IndicatorType::Elligible,
+            DespawnOnEnter(AppState::MainMenu),
             Visibility::Hidden,
             Transform::from_translation(Vec3 {
                 x: horizontal_location.x,
@@ -124,6 +127,7 @@ fn spawn_tiles_and_initialize_inficators(
         ));
         commands.spawn((
             IndicatorType::Selected,
+            DespawnOnEnter(AppState::MainMenu),
             Visibility::Hidden,
             Transform::from_translation(Vec3 {
                 x: horizontal_location.x,

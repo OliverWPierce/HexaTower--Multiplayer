@@ -66,6 +66,7 @@ fn add_markets(
             ),
             false,
         ),
+        DespawnOnEnter(AppState::MainMenu),
     ));
 
     Ok(())

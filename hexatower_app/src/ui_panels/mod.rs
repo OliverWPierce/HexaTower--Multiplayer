@@ -68,6 +68,7 @@ pub fn spawn_basic_ui_layout(mut commands: Commands, single: Single<Entity, With
                 is_hoverable: false,
             },
             UiTargetCamera(single.entity()),
+            DespawnOnEnter(AppState::MainMenu),
         ))
         .id();
 
@@ -159,7 +160,7 @@ pub fn spawn_basic_ui_layout(mut commands: Commands, single: Single<Entity, With
                     justify_content: JustifyContent::SpaceBetween,
                     ..default()
                 },
-                MidPanelUpper,
+                RightPanelUpper,
                 Pickable {
                     should_block_lower: false,
                     is_hoverable: false
@@ -171,7 +172,7 @@ pub fn spawn_basic_ui_layout(mut commands: Commands, single: Single<Entity, With
                     justify_content: JustifyContent::SpaceBetween,
                     ..default()
                 },
-                MidPanelLower,
+                RightPanelLower,
                 Pickable {
                     should_block_lower: false,
                     is_hoverable: false
@@ -189,9 +190,9 @@ struct OrdersPanel;
 struct MarketPanel;
 
 #[derive(Debug, Component)]
-pub struct MidPanelUpper;
+pub struct RightPanelUpper;
 #[derive(Debug, Component)]
-pub struct MidPanelLower;
+pub struct RightPanelLower;
 
 pub struct HeaderParameters {
     pub border_color: Color,

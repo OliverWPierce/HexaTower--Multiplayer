@@ -251,6 +251,7 @@ fn maybe_display_effect(
     mut commands: Commands,
     mut timer: ResMut<NextEffectStartsIn>,
     mut effects_queue: ResMut<EffectsQueue>,
+    mut state: ResMut<NextState<AppState>>,
     delta: Res<Time>,
 ) {
     /// Each consecutive effect will take this many seconds less than the previous turn.
@@ -263,6 +264,10 @@ fn maybe_display_effect(
         if let Some(effect) = effects_queue.0.pop_front() {
             #[cfg(feature = "detailed_logs")]
             println!("Displaying effect {effect:?}");
+
+            if let ActionEffect::GameOver { .. } = effect {
+                state.set(AppState::EndGame);
+            }
 
             commands.insert_resource(EffectToDisplay(effect));
 

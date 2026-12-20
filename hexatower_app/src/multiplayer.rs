@@ -29,7 +29,9 @@ impl Plugin for MultiplayerPlugin {
 
         #[cfg(feature = "steam")]
         {
-            use bevy_renet::steam::{SteamClientPlugin, SteamErrorEvent, SteamServerPlugin};
+            use bevy_renet::steam::{
+                SteamClientPlugin, SteamErrorEvent, SteamServerPlugin, SteamServerTransport,
+            };
 
             app.add_plugins((SteamServerPlugin, SteamClientPlugin));
 
@@ -45,6 +47,15 @@ impl Plugin for MultiplayerPlugin {
             app.add_systems(PreUpdate, steam_callbacks);
 
             app.add_observer(|err: On<SteamErrorEvent>| error!("{:?}", err));
+
+            app.add_systems(OnEnter(crate::AppState::MainMenu), |world: &mut World| {
+                use bevy_renet::steam::SteamClientTransport;
+
+                world.remove_non_send::<SteamServerTransport>();
+                world.remove_resource::<SteamClientTransport>();
+                world.remove_resource::<RenetClient>();
+                world.remove_resource::<RenetServer>();
+            });
 
             #[cfg(debug_assertions)]
             app.add_systems(
@@ -81,21 +92,49 @@ impl Plugin for MultiplayerPlugin {
 
         #[cfg(not(feature = "steam"))]
         app.add_plugins((NetcodeClientPlugin, NetcodeServerPlugin));
+        #[cfg(not(feature = "steam"))]
+        app.add_systems(
+            OnEnter(crate::AppState::MainMenu),
+            |mut commands: Commands| {
+                commands.remove_resource::<bevy_renet::netcode::NetcodeServerTransport>();
+                commands.remove_resource::<bevy_renet::netcode::NetcodeClientTransport>();
+                commands.remove_resource::<RenetClient>();
+                commands.remove_resource::<RenetServer>();
+            },
+        );
 
-        app.add_observer(sd_execute_action.run_if(resource_exists_and_equals(
-            MultiplayerNetworkingMode::SingleDevice,
-        )));
+        app.add_observer(
+            sd_execute_action.run_if(
+                resource_exists_and_equals(MultiplayerNetworkingMode::SingleDevice)
+                    .and_then(in_state(crate::AppState::InGame)),
+            ),
+        );
 
         app.add_observer(hp_respond_to_server_events);
 
-        app.add_observer(sd_end_turn.run_if(resource_exists_and_equals(
-            MultiplayerNetworkingMode::SingleDevice,
-        )));
-        app.add_observer(hp_acts.run_if(resource_exists::<RenetServer>));
-        app.add_observer(hp_ends_turn.run_if(resource_exists::<RenetServer>));
+        app.add_observer(
+            sd_end_turn.run_if(
+                resource_exists_and_equals(MultiplayerNetworkingMode::SingleDevice)
+                    .and_then(in_state(crate::AppState::InGame)),
+            ),
+        );
+        app.add_observer(
+            hp_acts
+                .run_if(resource_exists::<RenetServer>.and_then(in_state(crate::AppState::InGame))),
+        );
+        app.add_observer(
+            hp_ends_turn
+                .run_if(resource_exists::<RenetServer>.and_then(in_state(crate::AppState::InGame))),
+        );
 
-        app.add_observer(cl_act.run_if(resource_exists::<RenetClient>));
-        app.add_observer(cl_end_turn.run_if(resource_exists::<RenetClient>));
+        app.add_observer(
+            cl_act
+                .run_if(resource_exists::<RenetClient>.and_then(in_state(crate::AppState::InGame))),
+        );
+        app.add_observer(
+            cl_end_turn
+                .run_if(resource_exists::<RenetClient>.and_then(in_state(crate::AppState::InGame))),
+        );
 
         app.add_systems(Update, hp_server.run_if(resource_exists::<RenetServer>));
         app.add_systems(
