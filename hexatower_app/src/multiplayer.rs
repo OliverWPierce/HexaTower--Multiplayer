@@ -139,7 +139,7 @@ impl Plugin for MultiplayerPlugin {
         app.add_systems(Update, hp_server.run_if(resource_exists::<RenetServer>));
         app.add_systems(
             Update,
-            cl_receive_message.run_if(resource_exists::<RenetClient>),
+            (cl_receive_message, cl_handle_disconnect).run_if(resource_exists::<RenetClient>),
         );
     }
 }
@@ -906,6 +906,12 @@ fn cl_receive_message(
     }
 
     Ok(())
+}
+
+fn cl_handle_disconnect(client: Res<RenetClient>, mut state: ResMut<NextState<crate::AppState>>) {
+    if client.is_disconnected() {
+        state.set(crate::AppState::MainMenu);
+    }
 }
 
 #[derive(Debug, Event)]
