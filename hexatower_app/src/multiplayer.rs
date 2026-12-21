@@ -172,7 +172,12 @@ pub enum NetworkTransmission {
     },
     ConnectionConfirmationMessage,
     StartGame(BoardSetupInstructions),
-    ActionDone(core_game_logic::requests::BackendRequest),
+    GameplayTransmission(GameplayTransmission),
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub enum GameplayTransmission {
+    PlayerAction(core_game_logic::requests::BackendRequest),
+    KickPlayer(core_game_logic::players::PlayerId),
 }
 
 #[derive(Event, Debug)]
@@ -277,10 +282,12 @@ fn hp_acts(
             effects_queue.append(log);
             server.broadcast_message(
                 DefaultChannel::ReliableOrdered,
-                postcard::to_stdvec(&NetworkTransmission::ActionDone(BackendRequest {
-                    acting_player: actor.0,
-                    request,
-                }))?,
+                postcard::to_stdvec(&NetworkTransmission::GameplayTransmission(
+                    GameplayTransmission::PlayerAction(BackendRequest {
+                        acting_player: actor.0,
+                        request,
+                    }),
+                ))?,
             )
         }
         Err(err) => warn!(
@@ -558,10 +565,12 @@ fn hp_ends_turn(
             effects_queue.append(log);
             server.broadcast_message(
                 DefaultChannel::ReliableOrdered,
-                postcard::to_stdvec(&NetworkTransmission::ActionDone(BackendRequest {
-                    acting_player: actor.0,
-                    request: RequestType::EndTurn,
-                }))?,
+                postcard::to_stdvec(&NetworkTransmission::GameplayTransmission(
+                    GameplayTransmission::PlayerAction(BackendRequest {
+                        acting_player: actor.0,
+                        request: RequestType::EndTurn,
+                    }),
+                ))?,
             );
             request_log.write(BackendRequest {
                 acting_player: actor.0,
@@ -679,28 +688,29 @@ fn hp_server(
                             server.send_message(
                                 message_from_client_id,
                                 DefaultChannel::ReliableOrdered,
-                                postcard::to_stdvec(&NetworkTransmission::ActionDone(
-                                    backend_request.clone(),
+                                postcard::to_stdvec(&NetworkTransmission::GameplayTransmission(
+                                    GameplayTransmission::PlayerAction(backend_request.clone()),
                                 ))
                                 .unwrap(),
                             );
                         });
                     }
                 }
-                NetworkTransmission::ActionDone(backend_request)
-                    if let Some(log_world) = &mut log_world
-                        && let Some(effects_queue) = &mut effects_queue
-                        && let Some(request_log) = &mut request_log
-                        && let Some(loaded_action) = &mut loaded_action
-                        && let Some(operating_player) = &mut operating_player
-                        && let Some(player_id_with_network_ids) = &player_id_with_network_ids =>
+                NetworkTransmission::GameplayTransmission(GameplayTransmission::PlayerAction(
+                    backend_request,
+                )) if let Some(log_world) = &mut log_world
+                    && let Some(effects_queue) = &mut effects_queue
+                    && let Some(request_log) = &mut request_log
+                    && let Some(loaded_action) = &mut loaded_action
+                    && let Some(operating_player) = &mut operating_player
+                    && let Some(player_id_with_network_ids) = &player_id_with_network_ids =>
                 {
-                    if let Some(x) = player_id_with_network_ids
+                    if let Some(sender_ids) = player_id_with_network_ids
                         .0
                         .iter()
                         .find(|network_id| network_id.network_id == message_from_client_id)
                     {
-                        if x.player_id != backend_request.acting_player.id() {
+                        if sender_ids.player_id != backend_request.acting_player.id() {
                             panic!(
                                 "Server/client desync. Client {} requested to accomplish the following action {:?} which the server found to be invalid because it thought the client was a different player than the client claimed to be.",
                                 message_from_client_id, backend_request
@@ -782,10 +792,12 @@ fn cl_act(
             loaded_action.clear_action();
             client.send_message(
                 DefaultChannel::ReliableOrdered,
-                postcard::to_stdvec(&NetworkTransmission::ActionDone(BackendRequest {
-                    acting_player: actor.0,
-                    request,
-                }))
+                postcard::to_stdvec(&NetworkTransmission::GameplayTransmission(
+                    GameplayTransmission::PlayerAction(BackendRequest {
+                        acting_player: actor.0,
+                        request,
+                    }),
+                ))
                 .unwrap(),
             );
         }
@@ -826,10 +838,12 @@ fn cl_end_turn(
             loaded_action.clear_action();
             client.send_message(
                 DefaultChannel::ReliableOrdered,
-                postcard::to_stdvec(&NetworkTransmission::ActionDone(BackendRequest {
-                    acting_player: actor.0,
-                    request: RequestType::EndTurn,
-                }))
+                postcard::to_stdvec(&NetworkTransmission::GameplayTransmission(
+                    GameplayTransmission::PlayerAction(BackendRequest {
+                        acting_player: actor.0,
+                        request: RequestType::EndTurn,
+                    }),
+                ))
                 .unwrap(),
             );
         }
@@ -876,12 +890,13 @@ fn cl_receive_message(
                 return Ok(());
             }
 
-            NetworkTransmission::ActionDone(backend_request)
-                if let Some(log_world) = &mut log_world
-                    && let Some(effects_queue) = &mut effects_queue
-                    && let Some(request_log) = &mut request_log
-                    && let Some(loaded_action) = &mut loaded_action
-                    && let Some(operating_player) = &mut operating_player =>
+            NetworkTransmission::GameplayTransmission(GameplayTransmission::PlayerAction(
+                backend_request,
+            )) if let Some(log_world) = &mut log_world
+                && let Some(effects_queue) = &mut effects_queue
+                && let Some(request_log) = &mut request_log
+                && let Some(loaded_action) = &mut loaded_action
+                && let Some(operating_player) = &mut operating_player =>
             {
                 match try_consume_request(backend_request.clone(), &mut log_world.0) {
                     Ok(change_log) => {

@@ -1,3 +1,5 @@
+#[cfg(debug_assertions)]
+use bevy::log::info;
 use bevy::{ecs::world::World, log::error};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -9,10 +11,14 @@ use crate::{
     },
     markets::{MarketDirectory, MarketId, SlotInMarket},
     orders::OrderDirectory,
-    pieces::{FacingHexDirection, OccupiedByPiece, Orders, OrdersReceivable, PieceOwnedByPlayer},
+    pieces::{
+        FacingHexDirection, IsWinCondition, OccupiedByPiece, OccupiesTile, Orders,
+        OrdersReceivable, OwnsPieces, PieceOwnedByPlayer,
+    },
     players::{
-        self, ActivePlayer, Coins, InventoryIndex, LifeState, PlayerCardInventory, PlayerDirectory,
-        PlayerId, PlayerOrdersRemaining, apply_start_turn_effects, compute_player_state,
+        self, ActivePlayer, Coins, HasNoWinCondtionYet, InventoryIndex, LifeState,
+        PlayerCardInventory, PlayerDirectory, PlayerId, PlayerOrdersRemaining,
+        apply_start_turn_effects, compute_player_state,
     },
     tile_based_actions::{
         InvalidSelection, SelectedTile, SelectedTooFewTiles, TileActionProcessCache,
@@ -754,9 +760,65 @@ fn start_next_turn(world: &mut World, log: &mut ChangeLog) {
         }
     }
 
-    println!(
+    #[cfg(debug_assertions)]
+    info!(
         "No viable candidate found to replace the active player. The game should be ending during the changelog of this request."
     )
+}
+
+pub fn kick_player(kick_player: PlayerId, world: &mut World) -> ChangeLog {
+    let mut change_log = ChangeLog::default();
+
+    let player_ent = *world.resource::<PlayerDirectory>().get(kick_player);
+
+    world.entity_mut(player_ent).remove::<HasNoWinCondtionYet>();
+
+    world
+        .get::<OwnsPieces>(player_ent)
+        .map(|pieces| pieces.list())
+        .unwrap_or_default()
+        .iter()
+        .filter(|&&piece| world.get::<IsWinCondition>(piece).is_some())
+        .copied()
+        .collect::<Box<[_]>>()
+        .iter()
+        .for_each(|piece| {
+            change_log.write(ActionEffect::PieceKilled {
+                on_tile: *world
+                    .get::<TileId>(world.get::<OccupiesTile>(*piece).unwrap().0)
+                    .unwrap(),
+            });
+
+            world.despawn(*piece);
+        });
+
+    debug_assert!(compute_player_state(world, player_ent) == LifeState::Dead);
+
+    if world.resource::<ActivePlayer>().0 == kick_player {
+        change_log.write(ActionEffect::EndedTurn(world.resource::<ActivePlayer>().0));
+        start_next_turn(world, &mut change_log);
+
+        let surviving_players = world
+            .resource::<PlayerDirectory>()
+            .list()
+            .iter()
+            .filter(|&&player| compute_player_state(world, player) == LifeState::Alive)
+            .collect::<Box<[_]>>();
+
+        match surviving_players.len() {
+            0 => change_log.write(ActionEffect::GameOver { winner: None }),
+            1 => change_log.write(ActionEffect::GameOver {
+                winner: Some(
+                    *world
+                        .get::<PlayerId>(**surviving_players.first().unwrap())
+                        .unwrap(),
+                ),
+            }),
+            _ => (),
+        }
+    }
+
+    change_log
 }
 
 // fn maybe_validate_selections(

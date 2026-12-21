@@ -139,7 +139,7 @@ pub fn damage_and_maybe_kill_piece(
     damage: u32,
     on_tile: TileId,
     attacking_player: Option<PlayerId>,
-    changelog: &mut ChangeLog,
+    change_log: &mut ChangeLog,
     world: &mut World,
 ) {
     let piece = world
@@ -154,14 +154,14 @@ pub fn damage_and_maybe_kill_piece(
 
     *current_health = current_health.saturating_sub(damage);
 
-    changelog.write(ActionEffect::DamagedPiece {
+    change_log.write(ActionEffect::DamagedPiece {
         on_tile,
         hp_removed: damage,
     });
 
     //handle piece death
     if *current_health == 0 {
-        changelog.write(ActionEffect::PieceKilled { on_tile });
+        change_log.write(ActionEffect::PieceKilled { on_tile });
 
         if let Some(player) = attacking_player {
             let coins_to_give_killer = world.get::<MonetaryValue>(piece).unwrap().0;
@@ -169,7 +169,7 @@ pub fn damage_and_maybe_kill_piece(
                 .get_mut::<Coins>(*world.resource::<PlayerDirectory>().get(player))
                 .unwrap()
                 .0 += coins_to_give_killer;
-            changelog.write(ActionEffect::AlteredCoins {
+            change_log.write(ActionEffect::AlteredCoins {
                 player: attacking_player.unwrap(),
                 delta_coins: coins_to_give_killer as i32,
                 from_tile: Some(on_tile),
