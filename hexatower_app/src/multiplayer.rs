@@ -8,14 +8,14 @@ use bevy_renet::{
     renet::DefaultChannel,
 };
 use core_game_logic::{
-    players::{ActivePlayer, PlayerDirectory},
+    players::{ActivePlayer, PlayerDirectory, PlayerId},
     requests::{BackendRequest, RequestType, try_consume_request},
     tiles::TileType,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    OperatingPlayer, VERSION_NUMBER,
+    AppState, OperatingPlayer, VERSION_NUMBER,
     functional_assets::{LOGICAL_MARKETS, LogicalWorld, MAX_VISUAL_PLAYERS, create_board},
     inputs_interface::{ActionInputManager, RequestLog},
     main_menu::PresetBoardSizes,
@@ -255,6 +255,7 @@ fn hp_acts(
     mut effects_queue: ResMut<crate::inputs_interface::EffectsQueue>,
     mut server: ResMut<RenetServer>,
     mut request_log: ResMut<RequestLog>,
+    mut disconnects_to_handle: ResMut<LivingPlayersWhoHaveDisconnectedSinceLastAction>,
     is_spectator: Res<IsSpectator>,
 ) -> Result<(), BevyError> {
     if is_spectator.0 {
@@ -288,7 +289,21 @@ fn hp_acts(
                         request,
                     }),
                 ))?,
-            )
+            );
+            for player in disconnects_to_handle.0.drain(..) {
+                server.broadcast_message(
+                    DefaultChannel::ReliableOrdered,
+                    postcard::to_stdvec(&NetworkTransmission::GameplayTransmission(
+                        GameplayTransmission::KickPlayer(player),
+                    ))
+                    .unwrap(),
+                );
+
+                effects_queue.append(core_game_logic::requests::kick_player(
+                    player,
+                    &mut log_world.0,
+                ));
+            }
         }
         Err(err) => warn!(
             "Action execution error: {}. Action was not sent to clients",
@@ -301,8 +316,11 @@ fn hp_acts(
 fn hp_respond_to_server_events(
     event: On<RenetServerEvent>,
     mut connected_clients: ResMut<UsersOfServer>,
-    log_world: Option<ResMut<LogicalWorld>>,
+    mut server: ResMut<RenetServer>,
+    mut log_world: Option<ResMut<LogicalWorld>>,
     mut player_network_ids: Option<ResMut<PlayerClientIds>>,
+    mut state: ResMut<NextState<crate::AppState>>,
+    mut disconnects_to_handle: ResMut<LivingPlayersWhoHaveDisconnectedSinceLastAction>,
 ) {
     match **event {
         bevy_renet::renet::ServerEvent::ClientConnected { .. } => {
@@ -328,7 +346,7 @@ fn hp_respond_to_server_events(
                 return;
             };
 
-            let Some(log_world) = log_world.as_ref() else {
+            let Some(log_world) = log_world.as_mut() else {
                 warn!(
                     "Server is running, but there is no coexistance between the player networking id the logical world."
                 );
@@ -349,8 +367,9 @@ fn hp_respond_to_server_events(
             let Ok(player_id) = log_world.0.resource::<PlayerDirectory>().make_id(player_id) else {
                 debug_assert!(
                     false,
-                    "A client was listed as having a player ID that was not in the network/player id relation."
+                    "A client was listed as having a player ID that exceeded the number of players in the game."
                 );
+                state.set(AppState::MainMenu);
                 return;
             };
 
@@ -362,9 +381,18 @@ fn hp_respond_to_server_events(
                 return;
             }
 
-            todo!(
-                "An actually alive or pre-life player left the game! I must decide what to do in this case."
-            )
+            if log_world.0.resource::<ActivePlayer>().0 == player_id {
+                core_game_logic::requests::kick_player(player_id, &mut log_world.0);
+                server.broadcast_message(
+                    DefaultChannel::ReliableOrdered,
+                    postcard::to_stdvec(&NetworkTransmission::GameplayTransmission(
+                        GameplayTransmission::KickPlayer(player_id),
+                    ))
+                    .unwrap(),
+                );
+            } else {
+                disconnects_to_handle.0.push(player_id);
+            }
         }
     }
 }
@@ -547,6 +575,7 @@ fn hp_ends_turn(
     mut effects_queue: ResMut<crate::inputs_interface::EffectsQueue>,
     mut server: ResMut<RenetServer>,
     mut request_log: ResMut<RequestLog>,
+    mut disconnects_to_handle: ResMut<LivingPlayersWhoHaveDisconnectedSinceLastAction>,
     is_spectator: Res<IsSpectator>,
 ) -> Result<(), BevyError> {
     if is_spectator.0 {
@@ -576,6 +605,20 @@ fn hp_ends_turn(
                 acting_player: actor.0,
                 request: RequestType::EndTurn,
             });
+            for player in disconnects_to_handle.0.drain(..) {
+                server.broadcast_message(
+                    DefaultChannel::ReliableOrdered,
+                    postcard::to_stdvec(&NetworkTransmission::GameplayTransmission(
+                        GameplayTransmission::KickPlayer(player),
+                    ))
+                    .unwrap(),
+                );
+
+                effects_queue.append(core_game_logic::requests::kick_player(
+                    player,
+                    &mut log_world.0,
+                ));
+            }
         }
         Err(err) => warn!(
             "End turn error: {}. End Turn request was not sent to clients",
@@ -626,6 +669,9 @@ pub struct FullyConnectedClient {
     id: u64,
 }
 
+#[derive(Debug, Resource)]
+struct LivingPlayersWhoHaveDisconnectedSinceLastAction(Vec<PlayerId>);
+
 fn hp_server(
     mut server: ResMut<RenetServer>,
     mut connected_clients: ResMut<UsersOfServer>,
@@ -634,8 +680,10 @@ fn hp_server(
     mut log_world: Option<ResMut<LogicalWorld>>,
     mut loaded_action: Option<ResMut<ActionInputManager>>,
     mut operating_player: Option<ResMut<OperatingPlayer>>,
+    mut state: ResMut<NextState<AppState>>,
     spectator: Res<IsSpectator>,
     player_id_with_network_ids: Option<Res<PlayerClientIds>>,
+    mut disconnects_to_handle: ResMut<LivingPlayersWhoHaveDisconnectedSinceLastAction>,
 ) {
     for message_from_client_id in server.clients_id() {
         while let Some(message) =
@@ -711,16 +759,18 @@ fn hp_server(
                         .find(|network_id| network_id.network_id == message_from_client_id)
                     {
                         if sender_ids.player_id != backend_request.acting_player.id() {
-                            panic!(
+                            error!(
                                 "Server/client desync. Client {} requested to accomplish the following action {:?} which the server found to be invalid because it thought the client was a different player than the client claimed to be.",
                                 message_from_client_id, backend_request
                             );
+                            state.set(AppState::MainMenu);
                         }
                     } else {
-                        panic!(
-                            "Server/client desync. Client {} requested to accomplish the following action {:?} which the server found to be invalid because the client is not a player.",
+                        error!(
+                            "Server/client desync. Client {} (network id) requested to accomplish the following action {:?} which the server found to be invalid because the client is not a player.",
                             message_from_client_id, backend_request
                         );
+                        state.set(AppState::MainMenu);
                     }
 
                     match try_consume_request(backend_request.clone(), &mut log_world.0) {
@@ -736,15 +786,31 @@ fn hp_server(
                             if spectator.0 {
                                 operating_player.0 = log_world.0.resource::<ActivePlayer>().0;
                             }
+                            for player in disconnects_to_handle.0.drain(..) {
+                                server.broadcast_message(
+                                    DefaultChannel::ReliableOrdered,
+                                    postcard::to_stdvec(
+                                        &NetworkTransmission::GameplayTransmission(
+                                            GameplayTransmission::KickPlayer(player),
+                                        ),
+                                    )
+                                    .unwrap(),
+                                );
+
+                                effects_queue.append(core_game_logic::requests::kick_player(
+                                    player,
+                                    &mut log_world.0,
+                                ));
+                            }
                         }
                         Err(err) => {
                             #[cfg(debug_assertions)]
-                            panic!(
+                            error!(
                                 "Server/client desync. Client {} requested to accomplish the following action {:?} which the server found to be invalid according to this error {:?}.",
                                 message_from_client_id, backend_request, err
                             );
                             #[cfg(not(debug_assertions))]
-                            server.disconnect(message_from_client_id);
+                            state.set(AppState::MainMenu);
                         }
                     }
                 }
