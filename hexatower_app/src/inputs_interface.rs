@@ -1,10 +1,13 @@
 use std::{collections::VecDeque, f32, time::Duration};
 
 use bevy::prelude::*;
-use core_game_logic::requests::{ActionEffect, BackendRequest, ChangeLog};
+use core_game_logic::requests::{ActionEffect, ChangeLog};
 pub use loaded_action_invariance::*;
 
-use crate::{AppState, multiplayer::BoardSetupInstructions};
+use crate::{
+    AppState,
+    multiplayer::{BoardSetupInstructions, GameplayTransmission},
+};
 
 pub struct InputInterfacePlugin;
 
@@ -20,7 +23,7 @@ impl Plugin for InputInterfacePlugin {
 #[derive(Debug, Resource)]
 pub struct RequestLog {
     starting_state: BoardSetupInstructions,
-    actions: Vec<BackendRequest>,
+    changes: Vec<GameplayTransmission>,
 }
 
 impl RequestLog {
@@ -28,18 +31,18 @@ impl RequestLog {
     pub fn new(start_state: BoardSetupInstructions) -> Self {
         RequestLog {
             starting_state: start_state,
-            actions: Vec::new(),
+            changes: Vec::new(),
         }
     }
 
     #[inline]
-    pub fn write(&mut self, request: BackendRequest) {
-        self.actions.push(request);
+    pub fn write(&mut self, gameplay_transmission: GameplayTransmission) {
+        self.changes.push(gameplay_transmission);
     }
 
     #[inline]
-    pub fn slice(&self) -> &[BackendRequest] {
-        &self.actions
+    pub fn slice(&self) -> &[GameplayTransmission] {
+        &self.changes
     }
 
     #[inline]

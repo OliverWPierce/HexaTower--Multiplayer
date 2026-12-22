@@ -58,6 +58,7 @@ impl Plugin for MultiplayerPlugin {
                 world.remove_resource::<SteamClientTransport>();
                 world.remove_resource::<RenetClient>();
                 world.remove_resource::<RenetServer>();
+                commands.remove_resource::<LivingPlayersWhoHaveDisconnectedSinceLastAction>();
             });
 
             #[cfg(debug_assertions)]
@@ -103,6 +104,7 @@ impl Plugin for MultiplayerPlugin {
                 commands.remove_resource::<bevy_renet::netcode::NetcodeClientTransport>();
                 commands.remove_resource::<RenetClient>();
                 commands.remove_resource::<RenetServer>();
+                commands.remove_resource::<LivingPlayersWhoHaveDisconnectedSinceLastAction>();
             },
         );
 
@@ -112,6 +114,10 @@ impl Plugin for MultiplayerPlugin {
                     .and_then(in_state(crate::AppState::InGame)),
             ),
         );
+
+        app.add_systems(OnEnter(AppState::PreGameLobby), |mut commands: Commands| {
+            commands.insert_resource(LivingPlayersWhoHaveDisconnectedSinceLastAction(Vec::new()))
+        });
 
         app.add_observer(hp_respond_to_server_events);
 
@@ -177,7 +183,7 @@ pub enum NetworkTransmission {
     StartGame(BoardSetupInstructions),
     GameplayTransmission(GameplayTransmission),
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub enum GameplayTransmission {
     PlayerAction(core_game_logic::requests::BackendRequest),
     KickPlayer(core_game_logic::players::PlayerId),
@@ -210,10 +216,10 @@ fn sd_execute_action(
         &mut log_world.0,
     ) {
         Ok(log) => {
-            request_log.write(BackendRequest {
+            request_log.write(GameplayTransmission::PlayerAction(BackendRequest {
                 acting_player: actor.0,
                 request,
-            });
+            }));
             actor.into_inner().0 = log_world.0.resource::<ActivePlayer>().0;
             loaded_action.clear_action();
             effects_queue.append(log);
@@ -238,10 +244,10 @@ fn sd_end_turn(
         &mut log_world.0,
     ) {
         Ok(log) => {
-            request_log.write(BackendRequest {
+            request_log.write(GameplayTransmission::PlayerAction(BackendRequest {
                 acting_player: actor.0,
                 request: RequestType::EndTurn,
-            });
+            }));
             actor.into_inner().0 = log_world.0.resource::<ActivePlayer>().0;
             loaded_action.clear_action();
             effects_queue.append(log);
@@ -278,10 +284,10 @@ fn hp_acts(
         &mut log_world.0,
     ) {
         Ok(log) => {
-            request_log.write(BackendRequest {
+            request_log.write(GameplayTransmission::PlayerAction(BackendRequest {
                 acting_player: actor.0,
                 request: request.clone(),
-            });
+            }));
             loaded_action.clear_action();
             effects_queue.append(log);
             server.broadcast_message(
@@ -326,6 +332,10 @@ fn hp_respond_to_server_events(
     mut next_state: ResMut<NextState<crate::AppState>>,
     current_state: Res<State<AppState>>,
     mut disconnects_to_handle: ResMut<LivingPlayersWhoHaveDisconnectedSinceLastAction>,
+    mut effects_queue: Option<ResMut<crate::inputs_interface::EffectsQueue>>,
+    is_spectator: Res<IsSpectator>,
+    mut operating_player: Option<ResMut<OperatingPlayer>>,
+    mut loaded_action: Option<ResMut<ActionInputManager>>,
 ) {
     match **event {
         bevy_renet::renet::ServerEvent::ClientConnected { .. } => {
@@ -400,8 +410,35 @@ fn hp_respond_to_server_events(
                 return;
             }
 
+            let Some(effects_queue) = effects_queue.as_mut() else {
+                warn!(
+                    "Server is running, and there is a logical world, but there is no effects queue. This will cause desync between visual and logical worlds. Returnnig to main menu."
+                );
+                next_state.set(AppState::MainMenu);
+                return;
+            };
+
+            let Some(operating_player) = operating_player.as_mut() else {
+                warn!(
+                    "Server is running, and there is a logical world, but there is no operating player. Returning to main menu."
+                );
+                next_state.set(AppState::MainMenu);
+                return;
+            };
+
+            let Some(loaded_action) = loaded_action.as_mut() else {
+                warn!(
+                    "Server is running, and there is a logical world, but there is no action input manager. This will cause desync between visual and logical worlds. Returnnig to main menu."
+                );
+                next_state.set(AppState::MainMenu);
+                return;
+            };
+
             if log_world.0.resource::<ActivePlayer>().0 == player_id {
-                core_game_logic::requests::kick_player(player_id, &mut log_world.0);
+                effects_queue.append(core_game_logic::requests::kick_player(
+                    player_id,
+                    &mut log_world.0,
+                ));
                 server.broadcast_message(
                     DefaultChannel::ReliableOrdered,
                     postcard::to_stdvec(&NetworkTransmission::GameplayTransmission(
@@ -409,6 +446,10 @@ fn hp_respond_to_server_events(
                     ))
                     .unwrap(),
                 );
+                if is_spectator.0 {
+                    operating_player.0 = log_world.0.resource::<ActivePlayer>().0
+                }
+                loaded_action.clear_action();
             } else {
                 disconnects_to_handle.0.push(player_id);
             }
@@ -620,10 +661,10 @@ fn hp_ends_turn(
                     }),
                 ))?,
             );
-            request_log.write(BackendRequest {
+            request_log.write(GameplayTransmission::PlayerAction(BackendRequest {
                 acting_player: actor.0,
                 request: RequestType::EndTurn,
-            });
+            }));
             for player in disconnects_to_handle.0.drain(..) {
                 server.broadcast_message(
                     DefaultChannel::ReliableOrdered,
@@ -751,16 +792,21 @@ fn hp_server(
                             .unwrap(),
                         );
 
-                        request_log.slice().iter().for_each(|backend_request| {
-                            server.send_message(
-                                message_from_client_id,
-                                DefaultChannel::ReliableOrdered,
-                                postcard::to_stdvec(&NetworkTransmission::GameplayTransmission(
-                                    GameplayTransmission::PlayerAction(backend_request.clone()),
-                                ))
-                                .unwrap(),
-                            );
-                        });
+                        request_log
+                            .slice()
+                            .iter()
+                            .for_each(|gameplay_transmission| {
+                                server.send_message(
+                                    message_from_client_id,
+                                    DefaultChannel::ReliableOrdered,
+                                    postcard::to_stdvec(
+                                        &NetworkTransmission::GameplayTransmission(
+                                            gameplay_transmission.clone(),
+                                        ),
+                                    )
+                                    .unwrap(),
+                                );
+                            });
                     }
                 }
                 NetworkTransmission::GameplayTransmission(GameplayTransmission::PlayerAction(
@@ -801,10 +847,7 @@ fn hp_server(
                             );
                             loaded_action.clear_action();
                             effects_queue.append(change_log);
-                            request_log.write(backend_request);
-                            if spectator.0 {
-                                operating_player.0 = log_world.0.resource::<ActivePlayer>().0;
-                            }
+                            request_log.write(GameplayTransmission::PlayerAction(backend_request));
                             for player in disconnects_to_handle.0.drain(..) {
                                 server.broadcast_message(
                                     DefaultChannel::ReliableOrdered,
@@ -815,11 +858,13 @@ fn hp_server(
                                     )
                                     .unwrap(),
                                 );
-
                                 effects_queue.append(core_game_logic::requests::kick_player(
                                     player,
                                     &mut log_world.0,
                                 ));
+                            }
+                            if spectator.0 {
+                                operating_player.0 = log_world.0.resource::<ActivePlayer>().0;
                             }
                         }
                         Err(err) => {
@@ -870,10 +915,10 @@ fn cl_act(
     ) {
         Ok(change_log) => {
             effects_queue.append(change_log);
-            request_log.write(BackendRequest {
+            request_log.write(GameplayTransmission::PlayerAction(BackendRequest {
                 acting_player: actor.0,
                 request: request.clone(),
-            });
+            }));
             loaded_action.clear_action();
             client.send_message(
                 DefaultChannel::ReliableOrdered,
@@ -916,10 +961,10 @@ fn cl_end_turn(
     ) {
         Ok(change_log) => {
             effects_queue.append(change_log);
-            request_log.write(BackendRequest {
+            request_log.write(GameplayTransmission::PlayerAction(BackendRequest {
                 acting_player: actor.0,
                 request: RequestType::EndTurn,
-            });
+            }));
             loaded_action.clear_action();
             client.send_message(
                 DefaultChannel::ReliableOrdered,
@@ -975,29 +1020,49 @@ fn cl_receive_message(
                 return Ok(());
             }
 
-            NetworkTransmission::GameplayTransmission(GameplayTransmission::PlayerAction(
-                backend_request,
-            )) if let Some(log_world) = &mut log_world
-                && let Some(effects_queue) = &mut effects_queue
-                && let Some(request_log) = &mut request_log
-                && let Some(loaded_action) = &mut loaded_action
-                && let Some(operating_player) = &mut operating_player =>
+            NetworkTransmission::GameplayTransmission(gameplay_transmission)
+                if let Some(log_world) = &mut log_world
+                    && let Some(effects_queue) = &mut effects_queue
+                    && let Some(request_log) = &mut request_log
+                    && let Some(loaded_action) = &mut loaded_action
+                    && let Some(operating_player) = &mut operating_player =>
             {
-                match try_consume_request(backend_request.clone(), &mut log_world.0) {
-                    Ok(change_log) => {
-                        effects_queue.append(change_log);
-                        request_log.write(backend_request);
+                match gameplay_transmission {
+                    GameplayTransmission::PlayerAction(backend_request) => {
+                        match try_consume_request(backend_request.clone(), &mut log_world.0) {
+                            Ok(change_log) => {
+                                effects_queue.append(change_log);
+                                request_log
+                                    .write(GameplayTransmission::PlayerAction(backend_request));
+                                loaded_action.clear_action();
+                                if spectator.0 {
+                                    operating_player.0 = log_world.0.resource::<ActivePlayer>().0;
+                                }
+                            }
+                            Err(err) => {
+                                #[cfg(debug_assertions)]
+                                panic!(
+                                    "Server/client desync. Client thought server's transmitted action was invalid. Error was: {:?}.",
+                                    err
+                                );
+                                #[cfg(not(debug_assertions))]
+                                {
+                                    state.set(AppState::MainMenu);
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    GameplayTransmission::KickPlayer(player_id) => {
+                        effects_queue.append(core_game_logic::requests::kick_player(
+                            player_id,
+                            &mut log_world.0,
+                        ));
+                        request_log.write(gameplay_transmission);
                         loaded_action.clear_action();
                         if spectator.0 {
                             operating_player.0 = log_world.0.resource::<ActivePlayer>().0;
                         }
-                    }
-                    Err(err) => {
-                        #[cfg(debug_assertions)]
-                        panic!(
-                            "Server/client desync. Client thought server's transmitted action was invalid. Error was: {:?}.",
-                            err
-                        );
                     }
                 }
             }
