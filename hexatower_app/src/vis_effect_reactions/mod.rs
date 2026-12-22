@@ -36,6 +36,8 @@ impl Plugin for VisEffectReactions {
             )
                 .distributive_run_if(resource_exists_and_changed::<EffectToDisplay>),
         );
+        app.add_message::<UserBannerMessage>();
+        app.add_systems(Update, banner_system);
     }
 }
 
@@ -145,42 +147,6 @@ fn animate_scale(
             }
         });
 }
-
-// pub fn spawn_pluse(
-//     commands: &mut Commands,
-//     location: Vec3,
-//     quantity: u8,
-//     delay_between: f32,
-//     mesh: Handle<WorldAsset>,
-//     duration_of_individual_pulse: f32,
-// ) {
-//     for delay_mult in 0..quantity {
-//         commands.spawn((
-//             Transform::from_translation(location),
-//             AnimatedScale(
-//                 AnimatedProperty::new_seamless(
-//                     Vec3::ZERO,
-//                     [
-//                         AnimatedPropertyInterval {
-//                             next_value: Vec3::ZERO,
-//                             duration: delay_between * delay_mult as f32,
-//                             mode: EaseFunction::Linear,
-//                         },
-//                         AnimatedPropertyInterval {
-//                             next_value: Vec3::ONE,
-//                             duration: duration_of_individual_pulse,
-//                             mode: EaseFunction::QuinticIn,
-//                         },
-//                     ]
-//                     .into(),
-//                     0.0,
-//                 ),
-//                 true,
-//             ),
-//             WorldAssetRoot(mesh.clone()),
-//         ));
-//     }
-// }
 
 pub fn tower_of_player(logical_world: &LogicalWorld, player: PlayerId) -> Option<TileId> {
     let owned_pieces = logical_world
@@ -340,5 +306,41 @@ fn monitor_timers(
         if timer.0.is_finished() {
             commands.entity(ent).despawn();
         }
+    }
+}
+
+#[derive(Debug, Message)]
+pub struct UserBannerMessage {
+    pub text: String,
+    pub background_color: Color,
+}
+
+pub fn banner_system(mut messages: MessageReader<UserBannerMessage>, mut commands: Commands) {
+    for UserBannerMessage {
+        text,
+        background_color,
+    } in messages.read()
+    {
+        commands.spawn((
+            Node {
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            DespawnTimer(Timer::from_seconds(4.0, TimerMode::Once)),
+            Pickable::IGNORE,
+            children![(
+                Node {
+                    height: Val::Percent(5.0),
+                    width: Val::Percent(100.0),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                BackgroundColor(background_color.with_alpha(0.5)),
+                children![(Text::new(text), TextFont::from_font_size(FontSize::Vh(3.0)))]
+            )],
+        ));
     }
 }

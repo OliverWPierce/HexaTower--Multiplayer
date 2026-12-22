@@ -93,6 +93,7 @@ pub enum ActionEffect {
         to_tile: TileId,
     },
     PlayerDied(PlayerId),
+    PlayerKicked(PlayerId),
     PiecesSwapped(TileId, TileId),
     UpgradeMaxHealth(TileId, u32),
     UpgradeOrdersPerRound(TileId),
@@ -273,6 +274,14 @@ impl ForensicDescribe for ActionEffect {
                 "Increased max orders of piece on tile {}.",
                 tile_id.id()
             ))]
+            .into(),
+            ActionEffect::PlayerKicked(player_id) => [
+                TextSnippet::Link(LinkedGamplayElement::Player(*player_id)),
+                TextSnippet::PlainText {
+                    text: " lost connection.".into(),
+                    color: Some(ColorIndicators::Damage),
+                },
+            ]
             .into(),
         }
     }
@@ -769,6 +778,8 @@ fn start_next_turn(world: &mut World, log: &mut ChangeLog) {
 pub fn kick_player(kick_player: PlayerId, world: &mut World) -> ChangeLog {
     let mut change_log = ChangeLog::default();
 
+    change_log.write(ActionEffect::PlayerKicked(kick_player));
+
     let player_ent = *world.resource::<PlayerDirectory>().get(kick_player);
 
     world.entity_mut(player_ent).remove::<HasNoWinCondtionYet>();
@@ -793,6 +804,7 @@ pub fn kick_player(kick_player: PlayerId, world: &mut World) -> ChangeLog {
         });
 
     debug_assert!(compute_player_state(world, player_ent) == LifeState::Dead);
+    change_log.write(ActionEffect::PlayerDied(kick_player));
 
     if world.resource::<ActivePlayer>().0 == kick_player {
         change_log.write(ActionEffect::EndedTurn(world.resource::<ActivePlayer>().0));

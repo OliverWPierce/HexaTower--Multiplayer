@@ -1,6 +1,8 @@
+use std::ops::Index;
+
 // This module details how the Renet Server and Renet Client are to operate. It does not bother with how the main menu establishes initial connections between the players.
 // sd = SingleDevice, hp = Hostplayer, cl = client.
-use bevy::prelude::*;
+use bevy::{color::palettes::tailwind::SLATE_700, prelude::*};
 #[cfg(not(feature = "steam"))]
 use bevy_renet::netcode::{NetcodeClientPlugin, NetcodeServerPlugin};
 use bevy_renet::{
@@ -19,6 +21,7 @@ use crate::{
     functional_assets::{LOGICAL_MARKETS, LogicalWorld, MAX_VISUAL_PLAYERS, create_board},
     inputs_interface::{ActionInputManager, RequestLog},
     main_menu::PresetBoardSizes,
+    vis_effect_reactions::UserBannerMessage,
 };
 
 pub struct MultiplayerPlugin;
@@ -316,16 +319,24 @@ fn hp_acts(
 fn hp_respond_to_server_events(
     event: On<RenetServerEvent>,
     mut connected_clients: ResMut<UsersOfServer>,
+    mut banner_creator: MessageWriter<UserBannerMessage>,
     mut server: ResMut<RenetServer>,
     mut log_world: Option<ResMut<LogicalWorld>>,
     mut player_network_ids: Option<ResMut<PlayerClientIds>>,
-    mut state: ResMut<NextState<crate::AppState>>,
+    mut next_state: ResMut<NextState<crate::AppState>>,
+    current_state: Res<State<AppState>>,
     mut disconnects_to_handle: ResMut<LivingPlayersWhoHaveDisconnectedSinceLastAction>,
 ) {
     match **event {
         bevy_renet::renet::ServerEvent::ClientConnected { .. } => {
             #[cfg(debug_assertions)]
-            info!("Client connected.")
+            info!("Client connected.");
+            if *current_state.get() != AppState::PreGameLobby {
+                banner_creator.write(UserBannerMessage {
+                    text: "Client connected".into(),
+                    background_color: SLATE_700.into(),
+                });
+            }
         }
         bevy_renet::renet::ServerEvent::ClientDisconnected { client_id, .. } => {
             #[cfg(debug_assertions)]
@@ -339,6 +350,14 @@ fn hp_respond_to_server_events(
                 warn!("An unregistered client disconected from the game.");
                 return;
             };
+
+            banner_creator.write(UserBannerMessage {
+                text: format!(
+                    "{} disconnected",
+                    connected_clients.clients.index(client_index).data.name
+                ),
+                background_color: SLATE_700.into(),
+            });
 
             connected_clients.clients.swap_remove(client_index);
 
@@ -369,7 +388,7 @@ fn hp_respond_to_server_events(
                     false,
                     "A client was listed as having a player ID that exceeded the number of players in the game."
                 );
-                state.set(AppState::MainMenu);
+                next_state.set(AppState::MainMenu);
                 return;
             };
 
