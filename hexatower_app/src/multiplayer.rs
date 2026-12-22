@@ -343,7 +343,7 @@ fn hp_respond_to_server_events(
             info!("Client connected.");
             if *current_state.get() != AppState::PreGameLobby {
                 banner_creator.write(UserBannerMessage {
-                    text: "Client connected".into(),
+                    text: "Server note: client connected".into(),
                     background_color: SLATE_700.into(),
                 });
             }
@@ -363,7 +363,7 @@ fn hp_respond_to_server_events(
 
             banner_creator.write(UserBannerMessage {
                 text: format!(
-                    "{} disconnected",
+                    "Server note: {} disconnected",
                     connected_clients.clients.index(client_index).data.name
                 ),
                 background_color: SLATE_700.into(),

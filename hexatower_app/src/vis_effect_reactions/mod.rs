@@ -38,6 +38,7 @@ impl Plugin for VisEffectReactions {
         );
         app.add_message::<UserBannerMessage>();
         app.add_systems(Update, banner_system);
+        app.add_systems(Startup, spawn_banner_parent);
     }
 }
 
@@ -314,33 +315,47 @@ pub struct UserBannerMessage {
     pub text: String,
     pub background_color: Color,
 }
+#[derive(Debug, Component)]
+struct BannerParent;
 
-pub fn banner_system(mut messages: MessageReader<UserBannerMessage>, mut commands: Commands) {
+fn spawn_banner_parent(mut commands: Commands) {
+    commands.spawn((
+        Node {
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            justify_content: JustifyContent::Center,
+            flex_direction: FlexDirection::Column,
+            ..default()
+        },
+        Pickable::IGNORE,
+        BannerParent,
+        ZIndex(100),
+    ));
+}
+
+fn banner_system(
+    mut messages: MessageReader<UserBannerMessage>,
+    mut commands: Commands,
+    parent: Single<Entity, With<BannerParent>>,
+) {
     for UserBannerMessage {
         text,
         background_color,
     } in messages.read()
     {
         commands.spawn((
+            ChildOf(parent.entity()),
             Node {
+                height: Val::Percent(5.0),
                 width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
+                align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 ..default()
             },
             DespawnTimer(Timer::from_seconds(4.0, TimerMode::Once)),
+            BackgroundColor(background_color.with_alpha(0.5)),
             Pickable::IGNORE,
-            children![(
-                Node {
-                    height: Val::Percent(5.0),
-                    width: Val::Percent(100.0),
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                },
-                BackgroundColor(background_color.with_alpha(0.5)),
-                children![(Text::new(text), TextFont::from_font_size(FontSize::Vh(3.0)))]
-            )],
+            children![(Text::new(text), TextFont::from_font_size(FontSize::Vh(3.0)))],
         ));
     }
 }

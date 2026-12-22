@@ -756,7 +756,6 @@ fn start_next_turn(world: &mut World, log: &mut ChangeLog) {
         let id = *world.get::<PlayerId>(player).unwrap();
 
         // we've found a candidate for the next player!
-        log.write(ActionEffect::BeganTurn(id));
         log.append(&mut apply_start_turn_effects(world, id));
 
         // now we see if they died at the start of their turn...

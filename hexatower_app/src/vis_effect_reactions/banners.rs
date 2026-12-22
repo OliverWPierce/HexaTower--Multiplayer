@@ -20,7 +20,7 @@ pub fn banners(
         ),
         ActionEffect::EndedTurn(player) => (
             *player_colors.get(player),
-            format!("{} ended their turn!", names.get(player)),
+            format!("Ending {}'s turn!", names.get(player)),
         ),
         ActionEffect::PlayerDied(player) => (
             *player_colors.get(player),
