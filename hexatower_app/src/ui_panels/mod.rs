@@ -362,6 +362,7 @@ mod execution_button {
         OperatingPlayer,
         functional_assets::LogicalWorld,
         inputs_interface::{ActionInputManager, FrontendAction},
+        multiplayer::IsSpectator,
         ui_panels::LEFT_SIDE_HEADER_PARAMS,
     };
 
@@ -374,14 +375,19 @@ mod execution_button {
         panel: Single<Entity, With<ExecutionButtonPanel>>,
         operating_player: Res<OperatingPlayer>,
         logical_world: Res<LogicalWorld>,
+        is_spectator: Res<IsSpectator>,
     ) -> Result<(), BevyError> {
         let Some(action) = action_manager.loaded_action() else {
             warn!("Tried to update the execution button, but there was no loaded action.");
             return Ok(());
         };
 
-        let blockers_for_action_execution =
-            action_blockers(&action_manager, &logical_world, &operating_player)?;
+        let blockers_for_action_execution = action_blockers(
+            &action_manager,
+            &logical_world,
+            &operating_player,
+            &is_spectator,
+        )?;
 
         struct ColorScheme {
             unready_background: BackgroundColor,
@@ -536,6 +542,7 @@ mod execution_button {
         action_manager: &ActionInputManager,
         logical_world: &LogicalWorld,
         operating_player: &OperatingPlayer,
+        is_spector: &IsSpectator,
     ) -> Result<Option<Blocker>, BevyError> {
         let Some(action) = action_manager.loaded_action() else {
             #[cfg(debug_assertions)]
@@ -670,6 +677,10 @@ mod execution_button {
             return Ok(Some(Blocker("It is not your turn".into())));
         }
 
+        if is_spector.0 {
+            return Ok(Some(Blocker("You are a spectator".into())));
+        }
+
         Ok(None)
     }
 
@@ -678,11 +689,17 @@ mod execution_button {
         operating_player: Res<OperatingPlayer>,
         logical_world: Res<LogicalWorld>,
         action_manager: Res<ActionInputManager>,
+        is_spectator: Res<IsSpectator>,
         mut commands: Commands,
     ) -> Result<(), BevyError> {
         click.propagate(false);
 
-        let blockers = action_blockers(&action_manager, &logical_world, &operating_player)?;
+        let blockers = action_blockers(
+            &action_manager,
+            &logical_world,
+            &operating_player,
+            &is_spectator,
+        )?;
 
         if blockers.is_none() {
             commands.trigger(crate::multiplayer::TryExecuteLoadedAction);
