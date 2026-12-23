@@ -1,6 +1,8 @@
 use bevy::{color::palettes::tailwind, prelude::*};
 use core_game_logic::{
-    forensic_action_descriptions::ForensicDescribe, players::ActivePlayer, requests::ActionEffect,
+    forensic_action_descriptions::ForensicDescribe,
+    players::{ActivePlayer, PlayerData, PlayerId},
+    requests::ActionEffect,
 };
 
 use crate::{
@@ -21,7 +23,11 @@ impl Plugin for Cam3dOverlayPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             OnEnter(AppState::InGame),
-            (effects, spawn_end_turn_and_leave_game_buttons).after(spawn_basic_ui_layout),
+            (
+                spawn_effects_caption_and_turn_viewer,
+                spawn_end_turn_and_leave_game_buttons,
+            )
+                .after(spawn_basic_ui_layout),
         );
 
         app.add_systems(
@@ -44,131 +50,203 @@ impl Plugin for Cam3dOverlayPlugin {
 
 const BORDER_WITDH: Val = Val::Px(3.0);
 
-fn effects(mut commands: Commands, parent: Single<Entity, With<RightPanelUpper>>) {
-    info!("Spawned the UI which appears over the board!");
+fn spawn_effects_caption_and_turn_viewer(
+    mut commands: Commands,
+    parent: Single<Entity, With<RightPanelUpper>>,
+    player_names: Res<PlayerNames>,
+    player_colors: Res<PlayerData<Color>>,
+) {
+    //effect captions
+    {
+        let overall_panel = commands
+            .spawn((
+                Node {
+                    width: Val::Percent(30.0),
+                    height: Val::Vh(11.0),
+                    flex_direction: FlexDirection::Column,
+                    ..default()
+                },
+                ChildOf(parent.entity()),
+                Pickable {
+                    should_block_lower: false,
+                    is_hoverable: false,
+                },
+            ))
+            .id();
 
-    let overall_panel = commands
-        .spawn((
-            Node {
-                width: Val::Percent(30.0),
-                height: Val::Vh(11.0),
-                flex_direction: FlexDirection::Column,
-                ..default()
-            },
-            ChildOf(parent.entity()),
-            Pickable {
-                should_block_lower: false,
-                is_hoverable: false,
-            },
-        ))
-        .id();
+        let container_for_description_block_and_count = commands
+            .spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Vh(8.0),
+                    ..default()
+                },
+                ChildOf(overall_panel),
+                Pickable {
+                    should_block_lower: false,
+                    is_hoverable: false,
+                },
+            ))
+            .id();
 
-    let container_for_description_block_and_count = commands
-        .spawn((
+        let parent_for_description_image_and_progress_bar = commands
+            .spawn((
+                Node {
+                    width: Val::Percent(85.0),
+                    height: Val::Percent(100.0),
+                    border: UiRect::all(BORDER_WITDH),
+                    flex_direction: FlexDirection::ColumnReverse,
+                    ..default()
+                },
+                ChildOf(container_for_description_block_and_count),
+                BackgroundColor(UNIVERSAL_BACKGROUND),
+                BorderColor::all(UNIVERSAL_BORDER),
+            ))
+            .id();
+
+        // progress bar
+        commands.spawn((
             Node {
                 width: Val::Percent(100.0),
-                height: Val::Vh(8.0),
+                height: Val::Percent(7.0),
                 ..default()
             },
-            ChildOf(overall_panel),
-            Pickable {
-                should_block_lower: false,
-                is_hoverable: false,
-            },
-        ))
-        .id();
+            ChildOf(parent_for_description_image_and_progress_bar),
+            BackgroundColor(tailwind::TEAL_700.into()),
+            ProgressBar,
+        ));
 
-    let parent_for_description_image_and_progress_bar = commands
-        .spawn((
+        // description and image
+        commands.spawn((
             Node {
-                width: Val::Percent(85.0),
-                height: Val::Percent(100.0),
-                border: UiRect::all(BORDER_WITDH),
-                flex_direction: FlexDirection::ColumnReverse,
+                width: Val::Percent(100.0),
+                flex_grow: 2.0,
+
                 ..default()
             },
-            ChildOf(container_for_description_block_and_count),
+            ChildOf(parent_for_description_image_and_progress_bar),
+            BackgroundColor(UNIVERSAL_BACKGROUND),
+            children![
+                (
+                    Node {
+                        height: Val::Percent(100.0),
+                        justify_content: JustifyContent::Center,
+                        align_content: AlignContent::Center,
+                        ..default()
+                    },
+                    children![(Text::default(), EffectDescription)]
+                ),
+                (
+                    Node {
+                        height: Val::Percent(100.0),
+                        aspect_ratio: Some(1.0),
+                        justify_content: JustifyContent::Center,
+                        align_content: AlignContent::Center,
+                        ..default()
+                    },
+                    ImageNode::default(),
+                    EffectImage,
+                )
+            ],
+        ));
+
+        //counter
+        commands.spawn((
+            Node {
+                width: Val::Percent(15.0),
+                height: Val::Percent(50.0),
+                justify_content: JustifyContent::Center,
+                align_content: AlignContent::Center,
+                border: UiRect::all(BORDER_WITDH),
+                border_radius: BorderRadius::bottom_right(Val::Percent(100.0)),
+                ..default()
+            },
             BackgroundColor(UNIVERSAL_BACKGROUND),
             BorderColor::all(UNIVERSAL_BORDER),
-        ))
-        .id();
+            ChildOf(container_for_description_block_and_count),
+            children![(Text::new("0"), RemainingEffectsCounter)],
+        ));
 
-    // progress bar
-    commands.spawn((
-        Node {
-            width: Val::Percent(100.0),
-            height: Val::Percent(7.0),
-            ..default()
-        },
-        ChildOf(parent_for_description_image_and_progress_bar),
-        BackgroundColor(tailwind::TEAL_700.into()),
-        ProgressBar,
-    ));
+        // speed clickthrough
+        commands.spawn((
+            Node {
+                width: Val::Percent(60.0),
+                height: Val::Vh(3.0),
+                border: UiRect::all(BORDER_WITDH),
+                ..default()
+            },
+            BackgroundColor(UNIVERSAL_BACKGROUND),
+            BorderColor::all(UNIVERSAL_BORDER),
+            ChildOf(overall_panel),
+        ));
+    }
 
-    // description and image
-    commands.spawn((
-        Node {
-            width: Val::Percent(100.0),
-            flex_grow: 2.0,
-
-            ..default()
-        },
-        ChildOf(parent_for_description_image_and_progress_bar),
-        BackgroundColor(UNIVERSAL_BACKGROUND),
-        children![
-            (
+    //active player and spectator info
+    {
+        let overall_panel = commands
+            .spawn((
                 Node {
-                    height: Val::Percent(100.0),
-                    justify_content: JustifyContent::Center,
-                    align_content: AlignContent::Center,
+                    width: Val::Percent(60.0),
+                    height: Val::Vh(11.0),
+                    flex_direction: FlexDirection::Column,
                     ..default()
                 },
-                children![(Text::default(), EffectDescription)]
-            ),
-            (
+                ChildOf(parent.entity()),
+                Pickable {
+                    should_block_lower: false,
+                    is_hoverable: false,
+                },
+            ))
+            .id();
+
+        let player_boxes_container = commands
+            .spawn((
                 Node {
-                    height: Val::Percent(100.0),
-                    aspect_ratio: Some(1.0),
-                    justify_content: JustifyContent::Center,
-                    align_content: AlignContent::Center,
+                    width: Val::Percent(100.0),
+                    height: Val::Vh(50.0),
+                    flex_direction: FlexDirection::Row,
+                    justify_content: JustifyContent::End,
                     ..default()
                 },
-                ImageNode::default(),
-                EffectImage,
-            )
-        ],
-    ));
+                ChildOf(overall_panel),
+            ))
+            .id();
 
-    //counter
-    commands.spawn((
-        Node {
-            width: Val::Percent(15.0),
-            height: Val::Percent(50.0),
-            justify_content: JustifyContent::Center,
-            align_content: AlignContent::Center,
-            border: UiRect::all(BORDER_WITDH),
-            border_radius: BorderRadius::bottom_right(Val::Percent(100.0)),
-            ..default()
-        },
-        BackgroundColor(UNIVERSAL_BACKGROUND),
-        BorderColor::all(UNIVERSAL_BORDER),
-        ChildOf(container_for_description_block_and_count),
-        children![(Text::new("0"), RemainingEffectsCounter)],
-    ));
-
-    // speed clickthrough
-    commands.spawn((
-        Node {
-            width: Val::Percent(60.0),
-            height: Val::Vh(3.0),
-            border: UiRect::all(BORDER_WITDH),
-            ..default()
-        },
-        BackgroundColor(UNIVERSAL_BACKGROUND),
-        BorderColor::all(UNIVERSAL_BORDER),
-        ChildOf(overall_panel),
-    ));
+        for ((id, name), color) in player_names
+            .list()
+            .iter()
+            .enumerate()
+            .zip(player_colors.list())
+        {
+            commands.spawn((
+                Node {
+                    width: Val::Percent(15.0),
+                    height: Val::Percent(100.0),
+                    align_content: AlignContent::Center,
+                    justify_content: JustifyContent::Center,
+                    border_radius: BorderRadius::all(Val::Percent(50.0)),
+                    border: UiRect::all(Val::Px(2.0)),
+                    ..default()
+                },
+                ChildOf(player_boxes_container),
+                BackgroundColor(color.with_luminance(PLAYER_BOX_BACKGROUND_VALUE_ALIVE)),
+                BorderColor::all(color.with_luminance(PLAYER_BOX_BORDER_VALUE_ALIVE)),
+                PlayerStateDisplay(player_names.make_id(id as u8).unwrap()),
+                children![(
+                    Text::new(name),
+                    TextFont::from_font_size(FontSize::Vh(2.0)),
+                    PlayerStateDisplay(player_names.make_id(id as u8).unwrap()),
+                    TextColor(color.with_luminance(PLAYER_BOX_TEXT_VALUE_ALIVE))
+                )],
+            ));
+        }
+    }
 }
+#[derive(Debug, Component)]
+struct PlayerStateDisplay(PlayerId);
+
+#[derive(Debug, Component)]
+struct OperatingPlayerIdentifierBox;
 
 #[derive(Debug, Component)]
 struct ProgressBar;
@@ -181,6 +259,100 @@ struct EffectImage;
 
 #[derive(Debug, Component)]
 struct RemainingEffectsCounter;
+
+const PLAYER_BOX_BORDER_VALUE_DEAD: f32 = 0.1;
+const PLAYER_BOX_BORDER_VALUE_ALIVE: f32 = 0.3;
+const PLAYER_BOX_BACKGROUND_VALUE_DEAD: f32 = 0.2;
+const PLAYER_BOX_BACKGROUND_VALUE_ALIVE: f32 = 0.5;
+const PLAYER_BOX_TEXT_VALUE_DEAD: f32 = 0.6;
+const PLAYER_BOX_TEXT_VALUE_ALIVE: f32 = 0.9;
+
+fn update_life_state(
+    effect: Res<EffectToDisplay>,
+    mut player_boxes: Query<(&mut BorderColor, &mut BackgroundColor, &PlayerStateDisplay)>,
+    mut player_names: Query<(&mut TextColor, &PlayerStateDisplay)>,
+    mut previous_active: Local<Option<PlayerId>>,
+) {
+    const BORDER_SATURATION_DIVISOR: f32 = 3.0;
+
+    match effect.0 {
+        ActionEffect::PlayerDied(player) => todo!(),
+        ActionEffect::BeganTurn(new_player) => {
+            if let Some(prev_player) = *previous_active {
+                if prev_player == new_player {
+                    return;
+                }
+
+                if let Some((mut border, mut background, _)) = player_boxes
+                    .iter_mut()
+                    .find(|(_, _, id)| id.0 == prev_player)
+                {
+                    let border_color = border
+                        .left
+                        .with_luminance(PLAYER_BOX_BORDER_VALUE_ALIVE)
+                        .with_saturation(border.left.saturation() * BORDER_SATURATION_DIVISOR);
+                    border.set_all(border_color);
+                    background.0 = background
+                        .0
+                        .with_luminance(PLAYER_BOX_BACKGROUND_VALUE_ALIVE);
+                } else {
+                    #[cfg(debug_assertions)]
+                    error!(
+                        "Could not find a life-state ui box to represent player {:?}",
+                        prev_player
+                    );
+                }
+
+                if let Some((mut text_color, _)) =
+                    player_names.iter_mut().find(|(_, id)| id.0 == prev_player)
+                {
+                    text_color.0 = text_color.0.with_luminance(PLAYER_BOX_TEXT_VALUE_ALIVE);
+                } else {
+                    #[cfg(debug_assertions)]
+                    error!(
+                        "Could not find TextColor within a life-state ui box to represent player {:?}",
+                        prev_player
+                    );
+                }
+            }
+
+            if let Some((mut border, mut background, _)) = player_boxes
+                .iter_mut()
+                .find(|(_, _, id)| id.0 == new_player)
+            {
+                let border_color = border
+                    .left
+                    .with_luminance(PLAYER_BOX_BORDER_VALUE_ALIVE)
+                    .with_saturation(border.left.saturation() / BORDER_SATURATION_DIVISOR);
+                border.set_all(border_color);
+                background.0 = background
+                    .0
+                    .with_luminance(PLAYER_BOX_BACKGROUND_VALUE_ALIVE);
+            } else {
+                #[cfg(debug_assertions)]
+                error!(
+                    "Could not find a life-state ui box to represent player {:?}",
+                    new_player
+                );
+            }
+
+            if let Some((mut text_color, _)) =
+                player_names.iter_mut().find(|(_, id)| id.0 == new_player)
+            {
+                text_color.0 = text_color.0.with_luminance(PLAYER_BOX_TEXT_VALUE_ALIVE);
+            } else {
+                #[cfg(debug_assertions)]
+                error!(
+                    "Could not find TextColor within a life-state ui box to represent player {:?}",
+                    new_player
+                );
+            }
+
+            *previous_active = Some(new_player);
+        }
+        _ => (),
+    }
+}
 
 fn animate_progress_bar(
     mut width: Single<&mut Node, With<ProgressBar>>,
@@ -216,7 +388,7 @@ fn describe_effects(
             parent.entity(),
             &effect.0.forensic_description(),
             &mut commands,
-            FontSize::Vh(1.2),
+            FontSize::Vh(1.6),
             &visual_cards,
             &vis_markets,
             &vis_pieces,
