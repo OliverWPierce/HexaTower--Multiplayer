@@ -42,7 +42,7 @@ impl Plugin for Cam3dOverlayPlugin {
 
         app.add_systems(
             Update,
-            (describe_effects, edit_began_turn_text)
+            (describe_effects, edit_began_turn_text, update_life_state)
                 .distributive_run_if(resource_changed_or_removed::<EffectToDisplay>),
         );
     }
@@ -203,11 +203,16 @@ fn spawn_effects_caption_and_turn_viewer(
             .spawn((
                 Node {
                     width: Val::Percent(100.0),
-                    height: Val::Vh(50.0),
+                    height: Val::Percent(50.0),
                     flex_direction: FlexDirection::Row,
+                    align_content: AlignContent::Center,
                     justify_content: JustifyContent::End,
+                    border: UiRect::all(BORDER_WITDH),
+                    border_radius: BorderRadius::bottom_left(Val::Percent(100.0)),
                     ..default()
                 },
+                BackgroundColor(UNIVERSAL_BACKGROUND),
+                BorderColor::all(UNIVERSAL_BORDER),
                 ChildOf(overall_panel),
             ))
             .id();
@@ -220,12 +225,12 @@ fn spawn_effects_caption_and_turn_viewer(
         {
             commands.spawn((
                 Node {
-                    width: Val::Percent(15.0),
                     height: Val::Percent(100.0),
-                    align_content: AlignContent::Center,
+                    align_items: AlignItems::Center,
                     justify_content: JustifyContent::Center,
-                    border_radius: BorderRadius::all(Val::Percent(50.0)),
-                    border: UiRect::all(Val::Px(2.0)),
+                    border_radius: BorderRadius::all(Val::Percent(10.0)),
+                    padding: UiRect::left(Val::Px(3.0)).with_right(Val::Px(3.0)),
+                    border: UiRect::all(Val::Px(4.0)),
                     ..default()
                 },
                 ChildOf(player_boxes_container),
@@ -234,9 +239,9 @@ fn spawn_effects_caption_and_turn_viewer(
                 PlayerStateDisplay(player_names.make_id(id as u8).unwrap()),
                 children![(
                     Text::new(name),
-                    TextFont::from_font_size(FontSize::Vh(2.0)),
+                    TextFont::from_font_size(FontSize::Vh(1.0)),
                     PlayerStateDisplay(player_names.make_id(id as u8).unwrap()),
-                    TextColor(color.with_luminance(PLAYER_BOX_TEXT_VALUE_ALIVE))
+                    // TextColor(color.with_luminance(PLAYER_BOX_TEXT_VALUE_ALIVE))
                 )],
             ));
         }
@@ -244,9 +249,6 @@ fn spawn_effects_caption_and_turn_viewer(
 }
 #[derive(Debug, Component)]
 struct PlayerStateDisplay(PlayerId);
-
-#[derive(Debug, Component)]
-struct OperatingPlayerIdentifierBox;
 
 #[derive(Debug, Component)]
 struct ProgressBar;
@@ -268,16 +270,63 @@ const PLAYER_BOX_TEXT_VALUE_DEAD: f32 = 0.6;
 const PLAYER_BOX_TEXT_VALUE_ALIVE: f32 = 0.9;
 
 fn update_life_state(
-    effect: Res<EffectToDisplay>,
+    effect: If<Res<EffectToDisplay>>,
     mut player_boxes: Query<(&mut BorderColor, &mut BackgroundColor, &PlayerStateDisplay)>,
     mut player_names: Query<(&mut TextColor, &PlayerStateDisplay)>,
     mut previous_active: Local<Option<PlayerId>>,
 ) {
     const BORDER_SATURATION_DIVISOR: f32 = 3.0;
 
-    match effect.0 {
-        ActionEffect::PlayerDied(player) => todo!(),
+    match effect.0.0 {
+        ActionEffect::PlayerDied(player) => {
+            info!("Updating player died box!");
+
+            let mut needs_saturation_adjustment = false;
+
+            if let Some(prev_player) = *previous_active
+                && prev_player == player
+            {
+                *previous_active = None;
+                needs_saturation_adjustment = true;
+            }
+
+            if let Some((mut border, mut background, _)) =
+                player_boxes.iter_mut().find(|(_, _, id)| id.0 == player)
+            {
+                let saturation_adjusted_color = if needs_saturation_adjustment {
+                    border
+                        .left
+                        .with_saturation(border.left.saturation() * BORDER_SATURATION_DIVISOR)
+                } else {
+                    border.left
+                };
+                border.set_all(
+                    saturation_adjusted_color.with_luminance(PLAYER_BOX_BORDER_VALUE_DEAD),
+                );
+                background.0 =
+                    saturation_adjusted_color.with_luminance(PLAYER_BOX_BACKGROUND_VALUE_DEAD);
+            } else {
+                #[cfg(debug_assertions)]
+                error!(
+                    "Could not find a life-state ui box to represent player {:?}",
+                    player
+                );
+            }
+
+            if let Some((mut text_color, _)) =
+                player_names.iter_mut().find(|(_, id)| id.0 == player)
+            {
+                text_color.0 = text_color.0.with_luminance(PLAYER_BOX_TEXT_VALUE_DEAD);
+            } else {
+                #[cfg(debug_assertions)]
+                error!(
+                    "Could not find TextColor within a life-state ui box to represent player {:?}",
+                    player
+                );
+            }
+        }
         ActionEffect::BeganTurn(new_player) => {
+            info!("Updating player end turn box!");
             if let Some(prev_player) = *previous_active {
                 if prev_player == new_player {
                     return;
@@ -287,13 +336,13 @@ fn update_life_state(
                     .iter_mut()
                     .find(|(_, _, id)| id.0 == prev_player)
                 {
-                    let border_color = border
+                    let saturation_corrected_color = border
                         .left
-                        .with_luminance(PLAYER_BOX_BORDER_VALUE_ALIVE)
                         .with_saturation(border.left.saturation() * BORDER_SATURATION_DIVISOR);
-                    border.set_all(border_color);
-                    background.0 = background
-                        .0
+                    border.set_all(
+                        saturation_corrected_color.with_luminance(PLAYER_BOX_BORDER_VALUE_ALIVE),
+                    );
+                    background.0 = saturation_corrected_color
                         .with_luminance(PLAYER_BOX_BACKGROUND_VALUE_ALIVE);
                 } else {
                     #[cfg(debug_assertions)]
@@ -322,7 +371,7 @@ fn update_life_state(
             {
                 let border_color = border
                     .left
-                    .with_luminance(PLAYER_BOX_BORDER_VALUE_ALIVE)
+                    .with_luminance(0.95)
                     .with_saturation(border.left.saturation() / BORDER_SATURATION_DIVISOR);
                 border.set_all(border_color);
                 background.0 = background
