@@ -186,7 +186,7 @@ fn spawn_effects_caption_and_turn_viewer(
         let overall_panel = commands
             .spawn((
                 Node {
-                    width: Val::Percent(60.0),
+                    width: Val::Percent(70.0),
                     height: Val::Vh(11.0),
                     flex_direction: FlexDirection::Column,
                     ..default()
@@ -237,12 +237,7 @@ fn spawn_effects_caption_and_turn_viewer(
                 BackgroundColor(color.with_luminance(PLAYER_BOX_BACKGROUND_VALUE_ALIVE)),
                 BorderColor::all(color.with_luminance(PLAYER_BOX_BORDER_VALUE_ALIVE)),
                 PlayerStateDisplay(player_names.make_id(id as u8).unwrap()),
-                children![(
-                    Text::new(name),
-                    TextFont::from_font_size(FontSize::Vh(1.0)),
-                    PlayerStateDisplay(player_names.make_id(id as u8).unwrap()),
-                    // TextColor(color.with_luminance(PLAYER_BOX_TEXT_VALUE_ALIVE))
-                )],
+                children![(Text::new(name), TextFont::from_font_size(FontSize::Vh(1.0)))],
             ));
         }
     }
@@ -266,138 +261,51 @@ const PLAYER_BOX_BORDER_VALUE_DEAD: f32 = 0.1;
 const PLAYER_BOX_BORDER_VALUE_ALIVE: f32 = 0.3;
 const PLAYER_BOX_BACKGROUND_VALUE_DEAD: f32 = 0.2;
 const PLAYER_BOX_BACKGROUND_VALUE_ALIVE: f32 = 0.5;
-const PLAYER_BOX_TEXT_VALUE_DEAD: f32 = 0.6;
-const PLAYER_BOX_TEXT_VALUE_ALIVE: f32 = 0.9;
 
 fn update_life_state(
     effect: If<Res<EffectToDisplay>>,
     mut player_boxes: Query<(&mut BorderColor, &mut BackgroundColor, &PlayerStateDisplay)>,
-    mut player_names: Query<(&mut TextColor, &PlayerStateDisplay)>,
-    mut previous_active: Local<Option<PlayerId>>,
+    mut player_whose_box_needs_reverting: Local<Option<PlayerId>>,
 ) {
-    const BORDER_SATURATION_DIVISOR: f32 = 3.0;
-
     match effect.0.0 {
         ActionEffect::PlayerDied(player) => {
-            info!("Updating player died box!");
-
-            let mut needs_saturation_adjustment = false;
-
-            if let Some(prev_player) = *previous_active
-                && prev_player == player
+            if let Some(vis_active_player) = *player_whose_box_needs_reverting
+                && vis_active_player == player
             {
-                *previous_active = None;
-                needs_saturation_adjustment = true;
+                *player_whose_box_needs_reverting = None;
             }
 
             if let Some((mut border, mut background, _)) =
                 player_boxes.iter_mut().find(|(_, _, id)| id.0 == player)
             {
-                let saturation_adjusted_color = if needs_saturation_adjustment {
-                    border
-                        .left
-                        .with_saturation(border.left.saturation() * BORDER_SATURATION_DIVISOR)
-                } else {
-                    border.left
-                };
-                border.set_all(
-                    saturation_adjusted_color.with_luminance(PLAYER_BOX_BORDER_VALUE_DEAD),
-                );
-                background.0 =
-                    saturation_adjusted_color.with_luminance(PLAYER_BOX_BACKGROUND_VALUE_DEAD);
-            } else {
-                #[cfg(debug_assertions)]
-                error!(
-                    "Could not find a life-state ui box to represent player {:?}",
-                    player
-                );
-            }
-
-            if let Some((mut text_color, _)) =
-                player_names.iter_mut().find(|(_, id)| id.0 == player)
-            {
-                text_color.0 = text_color.0.with_luminance(PLAYER_BOX_TEXT_VALUE_DEAD);
-            } else {
-                #[cfg(debug_assertions)]
-                error!(
-                    "Could not find TextColor within a life-state ui box to represent player {:?}",
-                    player
-                );
+                border.set_all(background.0.with_luminance(PLAYER_BOX_BORDER_VALUE_DEAD));
+                background.0 = background
+                    .0
+                    .with_luminance(PLAYER_BOX_BACKGROUND_VALUE_DEAD);
             }
         }
         ActionEffect::BeganTurn(new_player) => {
-            info!("Updating player end turn box!");
-            if let Some(prev_player) = *previous_active {
-                if prev_player == new_player {
+            if let Some(player_whose_box_to_revert) = *player_whose_box_needs_reverting {
+                if new_player == player_whose_box_to_revert {
                     return;
-                }
-
-                if let Some((mut border, mut background, _)) = player_boxes
-                    .iter_mut()
-                    .find(|(_, _, id)| id.0 == prev_player)
-                {
-                    let saturation_corrected_color = border
-                        .left
-                        .with_saturation(border.left.saturation() * BORDER_SATURATION_DIVISOR);
-                    border.set_all(
-                        saturation_corrected_color.with_luminance(PLAYER_BOX_BORDER_VALUE_ALIVE),
-                    );
-                    background.0 = saturation_corrected_color
-                        .with_luminance(PLAYER_BOX_BACKGROUND_VALUE_ALIVE);
                 } else {
-                    #[cfg(debug_assertions)]
-                    error!(
-                        "Could not find a life-state ui box to represent player {:?}",
-                        prev_player
-                    );
-                }
-
-                if let Some((mut text_color, _)) =
-                    player_names.iter_mut().find(|(_, id)| id.0 == prev_player)
-                {
-                    text_color.0 = text_color.0.with_luminance(PLAYER_BOX_TEXT_VALUE_ALIVE);
-                } else {
-                    #[cfg(debug_assertions)]
-                    error!(
-                        "Could not find TextColor within a life-state ui box to represent player {:?}",
-                        prev_player
-                    );
+                    if let Some((mut border, background, _)) = player_boxes
+                        .iter_mut()
+                        .find(|(_, _, id)| id.0 == player_whose_box_to_revert)
+                    {
+                        border.set_all(background.0.with_luminance(PLAYER_BOX_BORDER_VALUE_ALIVE));
+                    }
                 }
             }
 
-            if let Some((mut border, mut background, _)) = player_boxes
+            if let Some((mut border, background, _)) = player_boxes
                 .iter_mut()
                 .find(|(_, _, id)| id.0 == new_player)
             {
-                let border_color = border
-                    .left
-                    .with_luminance(0.95)
-                    .with_saturation(border.left.saturation() / BORDER_SATURATION_DIVISOR);
-                border.set_all(border_color);
-                background.0 = background
-                    .0
-                    .with_luminance(PLAYER_BOX_BACKGROUND_VALUE_ALIVE);
-            } else {
-                #[cfg(debug_assertions)]
-                error!(
-                    "Could not find a life-state ui box to represent player {:?}",
-                    new_player
-                );
+                border.set_all(background.0.with_luminance(0.9).with_saturation(0.2));
             }
 
-            if let Some((mut text_color, _)) =
-                player_names.iter_mut().find(|(_, id)| id.0 == new_player)
-            {
-                text_color.0 = text_color.0.with_luminance(PLAYER_BOX_TEXT_VALUE_ALIVE);
-            } else {
-                #[cfg(debug_assertions)]
-                error!(
-                    "Could not find TextColor within a life-state ui box to represent player {:?}",
-                    new_player
-                );
-            }
-
-            *previous_active = Some(new_player);
+            *player_whose_box_needs_reverting = Some(new_player);
         }
         _ => (),
     }
