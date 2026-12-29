@@ -32,6 +32,7 @@ pub const MAX_VISUAL_PLAYERS: u8 = 6;
 pub struct SetUpBoard;
 
 pub type PlayerNames = PlayerData<String>;
+pub type PlayerColorText = PlayerData<&'static str>;
 
 pub fn destroy_post_main_menu_resources(mut commands: Commands) {
     commands.remove_resource::<LogicalWorld>();
@@ -85,6 +86,7 @@ pub fn create_board(
     {
         let mut baseplate_assets = Vec::new();
         let mut player_colors = Vec::new();
+        let mut player_color_text = Vec::new();
 
         for i in 0..player_names.len() {
             baseplate_assets.push(match i {
@@ -122,12 +124,23 @@ pub fn create_board(
                 }
                 .into(),
             );
+
+            player_color_text.push(match i {
+                0 => "Green",
+                1 => "Red",
+                2 => "Blue",
+                3 => "Yellow",
+                4 => "Purple",
+                5 => "Gray",
+                _ => "Magenta",
+            });
         }
 
         commands.insert_resource(BasePlatesDirectory::new(
             baseplate_assets.into_boxed_slice(),
         ));
         commands.insert_resource(PlayerData::<Color>::new(player_colors.into_boxed_slice()));
+        commands.insert_resource(PlayerColorText::new(player_color_text.into_boxed_slice()));
     }
 
     commands.insert_resource(player_names);

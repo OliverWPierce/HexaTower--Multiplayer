@@ -323,7 +323,6 @@ fn spawn_banner_parent(mut commands: Commands) {
         Node {
             width: Val::Percent(100.0),
             height: Val::Percent(100.0),
-            justify_content: JustifyContent::Center,
             flex_direction: FlexDirection::Column,
             ..default()
         },

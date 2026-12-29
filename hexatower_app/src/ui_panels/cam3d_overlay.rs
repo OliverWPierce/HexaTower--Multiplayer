@@ -1,4 +1,7 @@
-use bevy::{color::palettes::tailwind, prelude::*};
+use bevy::{
+    color::palettes::{css::BLACK, tailwind},
+    prelude::*,
+};
 use core_game_logic::{
     forensic_action_descriptions::ForensicDescribe,
     players::{ActivePlayer, PlayerData, PlayerId},
@@ -7,9 +10,11 @@ use core_game_logic::{
 
 use crate::{
     AppState, OperatingPlayer,
-    functional_assets::{LogicalWorld, PlayerNames, VisCardDirectory, VisMarketDirectory},
+    functional_assets::{
+        LogicalWorld, PlayerColorText, PlayerNames, VisCardDirectory, VisMarketDirectory,
+    },
     inputs_interface::{EffectToDisplay, EffectsQueue, NextEffectStartsIn},
-    multiplayer::TryEndTurn,
+    multiplayer::{IsSpectator, TryEndTurn},
     ui_panels::{
         RightPanelLower, RightPanelUpper, UNIVERSAL_BACKGROUND, UNIVERSAL_BORDER, add_description,
         spawn_basic_ui_layout,
@@ -42,6 +47,11 @@ impl Plugin for Cam3dOverlayPlugin {
 
         app.add_systems(
             Update,
+            update_operating_player_display.run_if(resource_exists_and_changed::<OperatingPlayer>),
+        );
+
+        app.add_systems(
+            Update,
             (describe_effects, edit_began_turn_text, update_life_state)
                 .distributive_run_if(resource_changed_or_removed::<EffectToDisplay>),
         );
@@ -55,6 +65,7 @@ fn spawn_effects_caption_and_turn_viewer(
     parent: Single<Entity, With<RightPanelUpper>>,
     player_names: Res<PlayerNames>,
     player_colors: Res<PlayerData<Color>>,
+    is_spectator: Res<IsSpectator>,
 ) {
     //effect captions
     {
@@ -186,8 +197,6 @@ fn spawn_effects_caption_and_turn_viewer(
         let overall_panel = commands
             .spawn((
                 Node {
-                    width: Val::Percent(70.0),
-                    height: Val::Vh(11.0),
                     flex_direction: FlexDirection::Column,
                     ..default()
                 },
@@ -202,11 +211,8 @@ fn spawn_effects_caption_and_turn_viewer(
         let player_boxes_container = commands
             .spawn((
                 Node {
-                    width: Val::Percent(100.0),
-                    height: Val::Percent(50.0),
-                    flex_direction: FlexDirection::Row,
-                    align_content: AlignContent::Center,
-                    justify_content: JustifyContent::End,
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::End,
                     border: UiRect::all(BORDER_WITDH),
                     border_radius: BorderRadius::bottom_left(Val::Percent(100.0)),
                     ..default()
@@ -217,6 +223,32 @@ fn spawn_effects_caption_and_turn_viewer(
             ))
             .id();
 
+        commands.spawn((
+            Node {
+                align_items: AlignItems::Center,
+                border_radius: BorderRadius::all(Val::Percent(10.0)),
+                padding: UiRect::all(Val::Px(3.0)),
+                border: UiRect::all(Val::Px(4.0)),
+                ..default()
+            },
+            ChildOf(player_boxes_container),
+            children![
+                (
+                    Text::new(if is_spectator.0 {
+                        "Spectating "
+                    } else {
+                        "Playing as "
+                    }),
+                    TextFont::from_font_size(FontSize::Vh(2.0))
+                ),
+                (
+                    Text::new("UNKNOWN"),
+                    TextFont::from_font_size(FontSize::Vh(2.0)),
+                    TextColor(BLACK.into()),
+                )
+            ],
+        ));
+
         for ((id, name), color) in player_names
             .list()
             .iter()
@@ -225,11 +257,10 @@ fn spawn_effects_caption_and_turn_viewer(
         {
             commands.spawn((
                 Node {
-                    height: Val::Percent(100.0),
                     align_items: AlignItems::Center,
                     justify_content: JustifyContent::Center,
                     border_radius: BorderRadius::all(Val::Percent(10.0)),
-                    padding: UiRect::left(Val::Px(3.0)).with_right(Val::Px(3.0)),
+                    padding: UiRect::all(Val::Px(3.0)),
                     border: UiRect::all(Val::Px(4.0)),
                     ..default()
                 },
@@ -237,11 +268,24 @@ fn spawn_effects_caption_and_turn_viewer(
                 BackgroundColor(color.with_luminance(PLAYER_BOX_BACKGROUND_VALUE_ALIVE)),
                 BorderColor::all(color.with_luminance(PLAYER_BOX_BORDER_VALUE_ALIVE)),
                 PlayerStateDisplay(player_names.make_id(id as u8).unwrap()),
-                children![(Text::new(name), TextFont::from_font_size(FontSize::Vh(1.0)))],
+                children![(Text::new(name), TextFont::from_font_size(FontSize::Vh(2.0)))],
             ));
         }
     }
 }
+#[derive(Debug, Component)]
+struct OperatingPlayerCaption;
+
+fn update_operating_player_display(
+    mut label: Single<(&mut Text, &mut TextColor), With<OperatingPlayerCaption>>,
+    operator: Res<OperatingPlayer>,
+    colors: Res<PlayerData<Color>>,
+    text: Res<PlayerColorText>,
+) {
+    label.0.0 = text.get(operator.0).to_string();
+    label.1.0 = *colors.get(operator.0);
+}
+
 #[derive(Debug, Component)]
 struct PlayerStateDisplay(PlayerId);
 
