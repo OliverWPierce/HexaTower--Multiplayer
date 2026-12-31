@@ -808,57 +808,26 @@ pub fn kick_player(kick_player: PlayerId, world: &mut World) -> ChangeLog {
     if world.resource::<ActivePlayer>().0 == kick_player {
         change_log.write(ActionEffect::EndedTurn(world.resource::<ActivePlayer>().0));
         start_next_turn(world, &mut change_log);
+    }
 
-        let surviving_players = world
-            .resource::<PlayerDirectory>()
-            .list()
-            .iter()
-            .filter(|&&player| compute_player_state(world, player) == LifeState::Alive)
-            .collect::<Box<[_]>>();
+    let surviving_players = world
+        .resource::<PlayerDirectory>()
+        .list()
+        .iter()
+        .filter(|&&player| compute_player_state(world, player) == LifeState::Alive)
+        .collect::<Box<[_]>>();
 
-        match surviving_players.len() {
-            0 => change_log.write(ActionEffect::GameOver { winner: None }),
-            1 => change_log.write(ActionEffect::GameOver {
-                winner: Some(
-                    *world
-                        .get::<PlayerId>(**surviving_players.first().unwrap())
-                        .unwrap(),
-                ),
-            }),
-            _ => (),
-        }
+    match surviving_players.len() {
+        0 => change_log.write(ActionEffect::GameOver { winner: None }),
+        1 => change_log.write(ActionEffect::GameOver {
+            winner: Some(
+                *world
+                    .get::<PlayerId>(**surviving_players.first().unwrap())
+                    .unwrap(),
+            ),
+        }),
+        _ => (),
     }
 
     change_log
 }
-
-// fn maybe_validate_selections(
-//     cache: &mut TileActionProcessCache,
-//     user_selections: &[SelectedTile],
-// ) -> Result<(), anyhow::Error> {
-//     let mut i = 0;
-//     let selected_tiles = cache.selected_tiles();
-
-//     loop {
-//         if let Some(cache_selected) = cache.selected_tiles().get(i) {
-//             if let Some(user_selected) = user_selections.get(i) {
-//                 if user_selected == cache_selected {
-//                     i += 1;
-//                     continue;
-//                 }
-//                 return Err(InvalidSelection(user_selected.id).into());
-//             } else {
-//                 return Err(SelectedTooFewTiles.into());
-//             }
-//         } else {
-//             break;
-//         }
-//     }
-
-//     while let Some(user_selected) = user_selections.get(i) {
-//         i += 1;
-//         cache.try_select_tile_and_update_elligibility(*user_selected, world)?
-//     }
-
-//     Ok(())
-// }

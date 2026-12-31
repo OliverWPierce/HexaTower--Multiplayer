@@ -1039,17 +1039,15 @@ fn cl_receive_message(
                                     operating_player.0 = log_world.0.resource::<ActivePlayer>().0;
                                 }
                             }
-                            Err(err) => {
-                                #[cfg(debug_assertions)]
-                                panic!(
-                                    "Server/client desync. Client thought server's transmitted action was invalid. Error was: {:?}.",
-                                    err
-                                );
-                                #[cfg(not(debug_assertions))]
-                                {
-                                    state.set(AppState::MainMenu);
-                                    return Ok(());
-                                }
+                            #[cfg(debug_assertions)]
+                            Err(err) => panic!(
+                                "Server/client desync. Client thought server's transmitted action was invalid. Error was: {:?}.",
+                                err
+                            ),
+                            #[cfg(not(debug_assertions))]
+                            Err(_) => {
+                                state.set(AppState::MainMenu);
+                                return Ok(());
                             }
                         }
                     }

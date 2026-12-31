@@ -1,20 +1,15 @@
-use bevy::{
-    color::palettes::{css::BLACK, tailwind},
-    prelude::*,
-};
+use bevy::{color::palettes::tailwind, prelude::*};
 use core_game_logic::{
     forensic_action_descriptions::ForensicDescribe,
-    players::{ActivePlayer, PlayerData, PlayerId},
+    players::{PlayerData, PlayerId},
     requests::ActionEffect,
 };
 
 use crate::{
     AppState, OperatingPlayer,
-    functional_assets::{
-        LogicalWorld, PlayerColorText, PlayerNames, VisCardDirectory, VisMarketDirectory,
-    },
+    functional_assets::{PlayerNames, VisCardDirectory, VisMarketDirectory},
     inputs_interface::{EffectToDisplay, EffectsQueue, NextEffectStartsIn},
-    multiplayer::{IsSpectator, TryEndTurn},
+    multiplayer::{IsSpectator, MultiplayerNetworkingMode, TryEndTurn},
     ui_panels::{
         RightPanelLower, RightPanelUpper, UNIVERSAL_BACKGROUND, UNIVERSAL_BORDER, add_description,
         spawn_basic_ui_layout,
@@ -47,12 +42,12 @@ impl Plugin for Cam3dOverlayPlugin {
 
         app.add_systems(
             Update,
-            update_operating_player_display.run_if(resource_exists_and_changed::<OperatingPlayer>),
+            spawn_end_turn_button.run_if(resource_exists_and_changed::<EffectToDisplay>),
         );
 
         app.add_systems(
             Update,
-            (describe_effects, edit_began_turn_text, update_life_state)
+            (describe_effects, update_life_state)
                 .distributive_run_if(resource_changed_or_removed::<EffectToDisplay>),
         );
     }
@@ -232,21 +227,14 @@ fn spawn_effects_caption_and_turn_viewer(
                 ..default()
             },
             ChildOf(player_boxes_container),
-            children![
-                (
-                    Text::new(if is_spectator.0 {
-                        "Spectating "
-                    } else {
-                        "Playing as "
-                    }),
-                    TextFont::from_font_size(FontSize::Vh(2.0))
-                ),
-                (
-                    Text::new("UNKNOWN"),
-                    TextFont::from_font_size(FontSize::Vh(2.0)),
-                    TextColor(BLACK.into()),
-                )
-            ],
+            children![(
+                Text::new(if is_spectator.0 {
+                    "Spectating Active Player"
+                } else {
+                    "Authority: Player"
+                }),
+                TextFont::from_font_size(FontSize::Vh(2.0))
+            ),],
         ));
 
         for ((id, name), color) in player_names
@@ -272,18 +260,6 @@ fn spawn_effects_caption_and_turn_viewer(
             ));
         }
     }
-}
-#[derive(Debug, Component)]
-struct OperatingPlayerCaption;
-
-fn update_operating_player_display(
-    mut label: Single<(&mut Text, &mut TextColor), With<OperatingPlayerCaption>>,
-    operator: Res<OperatingPlayer>,
-    colors: Res<PlayerData<Color>>,
-    text: Res<PlayerColorText>,
-) {
-    label.0.0 = text.get(operator.0).to_string();
-    label.1.0 = *colors.get(operator.0);
 }
 
 #[derive(Debug, Component)]
@@ -406,44 +382,30 @@ struct EndTurnDisplay;
 
 fn spawn_end_turn_and_leave_game_buttons(
     mut commands: Commands,
-    mid_panel: Single<Entity, With<RightPanelLower>>,
+    parent_panel: Single<Entity, With<RightPanelLower>>,
+    multiplayer_mode: Res<MultiplayerNetworkingMode>,
 ) {
     commands
         .spawn((
             Node {
                 width: Val::Percent(30.0),
                 height: Val::Vh(11.0),
-                flex_direction: FlexDirection::Column,
                 border: UiRect::all(BORDER_WITDH),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 border_radius: BorderRadius::top_right(Val::Percent(100.0)),
                 ..default()
             },
-            ChildOf(mid_panel.entity()),
+            ChildOf(parent_panel.entity()),
             BackgroundColor(UNIVERSAL_BACKGROUND),
             BorderColor::all(UNIVERSAL_BORDER),
-            EndTurnDisplay,
-            children![(Text::from("..."), EndTurnDisplay)],
-        ))
-        .observe(|_: On<Pointer<Click>>, mut commands: Commands| -> () {
-            commands.trigger(TryEndTurn);
-        });
-    commands
-        .spawn((
-            Node {
-                width: Val::Percent(30.0),
-                height: Val::Vh(11.0),
-                border: UiRect::all(BORDER_WITDH),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                border_radius: BorderRadius::top_left(Val::Percent(100.0)),
-                ..default()
-            },
-            ChildOf(mid_panel.entity()),
-            BackgroundColor(UNIVERSAL_BACKGROUND),
-            BorderColor::all(UNIVERSAL_BORDER),
-            children![(Text::from("Leave Game"), EndTurnDisplay)],
+            children![(
+                Text::from(match *multiplayer_mode {
+                    MultiplayerNetworkingMode::Client => "Leave game",
+                    _ => "End game.",
+                }),
+                EndTurnDisplay
+            )],
         ))
         .observe(
             |_: On<Pointer<Click>>, mut state: ResMut<NextState<AppState>>| -> () {
@@ -452,30 +414,53 @@ fn spawn_end_turn_and_leave_game_buttons(
         );
 }
 
-fn edit_began_turn_text(
-    mut text: Single<&mut Text, With<EndTurnDisplay>>,
-    player_names: Res<PlayerNames>,
+fn spawn_end_turn_button(
+    mut commands: Commands,
+    parent_panel: Single<Entity, With<RightPanelLower>>,
+    is_spectator: Res<IsSpectator>,
     operating_player: Res<OperatingPlayer>,
-    effect: Option<Res<EffectToDisplay>>,
-    logical_world: Res<LogicalWorld>,
+    mut button_to_destroy: Local<Option<Entity>>,
+    effect: Res<EffectToDisplay>,
 ) {
-    if let Some(effect) = effect {
-        if let ActionEffect::EndedTurn(_) = effect.0 {
-            let active_player = logical_world.0.resource::<ActivePlayer>().0;
+    if is_spectator.0 {
+        return;
+    }
 
-            if active_player == operating_player.0 {
-                text.0 = String::from("End Turn!");
-            } else {
-                text.0 = format!("Siwitching to {}'s turn.", player_names.get(active_player));
-            }
-        } else if let ActionEffect::BeganTurn(_) = effect.0 {
-            let active_player = logical_world.0.resource::<ActivePlayer>().0;
+    if let ActionEffect::BeganTurn(new_player) = effect.0
+        && operating_player.0 == new_player
+    {
+        *button_to_destroy = Some(
+            commands
+                .spawn((
+                    Node {
+                        width: Val::Percent(30.0),
+                        height: Val::Vh(11.0),
+                        flex_direction: FlexDirection::Column,
+                        border: UiRect::all(BORDER_WITDH),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        border_radius: BorderRadius::top_left(Val::Percent(100.0)),
+                        ..default()
+                    },
+                    ChildOf(parent_panel.entity()),
+                    BackgroundColor(UNIVERSAL_BACKGROUND),
+                    BorderColor::all(UNIVERSAL_BORDER),
+                    EndTurnDisplay,
+                    children![(Text::from("End Turn"), EndTurnDisplay)],
+                ))
+                .observe(|_: On<Pointer<Click>>, mut commands: Commands| -> () {
+                    commands.trigger(TryEndTurn);
+                })
+                .id(),
+        );
+        return;
+    }
 
-            if active_player == operating_player.0 {
-                text.0 = String::from("End Turn!");
-            } else {
-                text.0 = format!("It is {}'s turn.", player_names.get(active_player));
-            }
-        }
+    if let ActionEffect::EndedTurn(exiting_player) = effect.0
+        && operating_player.0 == exiting_player
+        && let Some(old_button) = *button_to_destroy
+    {
+        commands.entity(old_button).despawn();
+        *button_to_destroy = None;
     }
 }
