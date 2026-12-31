@@ -1048,7 +1048,7 @@ fn cl_receive_message(
                                 #[cfg(not(debug_assertions))]
                                 {
                                     state.set(AppState::MainMenu);
-                                    return;
+                                    return Ok(());
                                 }
                             }
                         }
