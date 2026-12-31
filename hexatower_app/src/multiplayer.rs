@@ -58,7 +58,7 @@ impl Plugin for MultiplayerPlugin {
                 world.remove_resource::<SteamClientTransport>();
                 world.remove_resource::<RenetClient>();
                 world.remove_resource::<RenetServer>();
-                commands.remove_resource::<LivingPlayersWhoHaveDisconnectedSinceLastAction>();
+                world.remove_resource::<LivingPlayersWhoHaveDisconnectedSinceLastAction>();
             });
 
             #[cfg(debug_assertions)]

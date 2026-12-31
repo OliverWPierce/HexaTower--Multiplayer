@@ -642,7 +642,7 @@ pub const LOGICAL_ORDERS: [LogicalOrder; 13] = [
     },
     LogicalOrder {
         functionality: OrderFunction::DamageForward {
-            depth: 2,
+            depth: 1,
             selection_range: 1..1,
             damage: 60,
         },
