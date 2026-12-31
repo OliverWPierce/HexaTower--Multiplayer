@@ -463,4 +463,11 @@ fn spawn_end_turn_button(
         commands.entity(old_button).despawn();
         *button_to_destroy = None;
     }
+
+    if let ActionEffect::GameOver { .. } = effect.0
+        && let Some(old_button) = *button_to_destroy
+    {
+        commands.entity(old_button).despawn();
+        *button_to_destroy = None;
+    }
 }
