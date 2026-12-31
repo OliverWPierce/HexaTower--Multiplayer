@@ -355,6 +355,7 @@ mod execution_button {
             ActivePlayer, Coins, PlayerCardInventory, PlayerDirectory, PlayerId,
             PlayerOrdersRemaining,
         },
+        requests::GameIsOver,
         tiles::{MarketTile, TileDirectory},
     };
 
@@ -376,7 +377,6 @@ mod execution_button {
         operating_player: Res<OperatingPlayer>,
         logical_world: Res<LogicalWorld>,
         is_spectator: Res<IsSpectator>,
-        state: Res<State<crate::AppState>>,
     ) -> Result<(), BevyError> {
         let Some(action) = action_manager.loaded_action() else {
             warn!("Tried to update the execution button, but there was no loaded action.");
@@ -388,7 +388,6 @@ mod execution_button {
             &logical_world,
             &operating_player,
             &is_spectator,
-            *state == crate::AppState::EndGame,
         )?;
 
         struct ColorScheme {
@@ -545,7 +544,6 @@ mod execution_button {
         logical_world: &LogicalWorld,
         operating_player: &OperatingPlayer,
         is_spector: &IsSpectator,
-        is_game_over: bool,
     ) -> Result<Option<Blocker>, BevyError> {
         let Some(action) = action_manager.loaded_action() else {
             #[cfg(debug_assertions)]
@@ -553,6 +551,10 @@ mod execution_button {
 
             return Ok(Some(Blocker("No action is loaded.".into())));
         };
+
+        if logical_world.0.get_resource::<GameIsOver>().is_some() {
+            return Ok(Some(Blocker("Game is over.".into())));
+        }
 
         if let Some(cache) = {
             match action {
@@ -676,10 +678,6 @@ mod execution_button {
             }
         }
 
-        if is_game_over {
-            return Ok(Some(Blocker("Game is over".into())));
-        }
-
         if operating_player.0 != logical_world.0.resource::<ActivePlayer>().0 {
             return Ok(Some(Blocker("It is not your turn".into())));
         }
@@ -698,7 +696,6 @@ mod execution_button {
         action_manager: Res<ActionInputManager>,
         is_spectator: Res<IsSpectator>,
         mut commands: Commands,
-        state: Res<State<crate::AppState>>,
     ) -> Result<(), BevyError> {
         click.propagate(false);
 
@@ -707,7 +704,6 @@ mod execution_button {
             &logical_world,
             &operating_player,
             &is_spectator,
-            *state == crate::AppState::EndGame,
         )?;
 
         if blockers.is_none() {

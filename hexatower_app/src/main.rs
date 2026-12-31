@@ -53,5 +53,4 @@ pub enum AppState {
     ParametersScreen,
     PreGameLobby,
     InGame,
-    EndGame,
 }

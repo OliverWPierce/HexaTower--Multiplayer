@@ -1,6 +1,9 @@
 #[cfg(debug_assertions)]
 use bevy::log::info;
-use bevy::{ecs::world::World, log::error};
+use bevy::{
+    ecs::{resource::Resource, world::World},
+    log::error,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -382,6 +385,10 @@ struct UnexpectedInputType;
 struct NotPlayersTurn(PlayerId);
 
 #[derive(Debug, Error)]
+#[error("Cannot operate on logical world. Game is already over.")]
+struct GameIsAlreadyOver;
+
+#[derive(Debug, Error)]
 #[error("Player {0:?} is dead and cannot make requests")]
 struct PlayerIsDead(PlayerId);
 
@@ -421,6 +428,10 @@ pub fn try_consume_request(
 ) -> anyhow::Result<ChangeLog> {
     if request_to_process.acting_player != world.resource::<ActivePlayer>().0 {
         return Err(NotPlayersTurn(request_to_process.acting_player).into());
+    }
+
+    if world.get_resource::<GameIsOver>().is_some() {
+        return Err(GameIsAlreadyOver.into());
     }
 
     if compute_player_state(
@@ -706,14 +717,20 @@ pub fn try_consume_request(
         .collect::<Box<[_]>>();
 
     match surviving_players.len() {
-        0 => log.write(ActionEffect::GameOver { winner: None }),
-        1 => log.write(ActionEffect::GameOver {
-            winner: Some(
-                *world
-                    .get::<PlayerId>(**surviving_players.first().unwrap())
-                    .unwrap(),
-            ),
-        }),
+        0 => {
+            log.write(ActionEffect::GameOver { winner: None });
+            world.insert_resource(GameIsOver);
+        }
+        1 => {
+            log.write(ActionEffect::GameOver {
+                winner: Some(
+                    *world
+                        .get::<PlayerId>(**surviving_players.first().unwrap())
+                        .unwrap(),
+                ),
+            });
+            world.insert_resource(GameIsOver);
+        }
         _ => {
             if player_killed_self {
                 log.write(ActionEffect::EndedTurn(world.resource::<ActivePlayer>().0));
@@ -777,6 +794,10 @@ fn start_next_turn(world: &mut World, log: &mut ChangeLog) {
 pub fn kick_player(kick_player: PlayerId, world: &mut World) -> ChangeLog {
     let mut change_log = ChangeLog::default();
 
+    if world.get_resource::<GameIsOver>().is_some() {
+        return change_log;
+    }
+
     change_log.write(ActionEffect::PlayerKicked(kick_player));
 
     let player_ent = *world.resource::<PlayerDirectory>().get(kick_player);
@@ -818,16 +839,26 @@ pub fn kick_player(kick_player: PlayerId, world: &mut World) -> ChangeLog {
         .collect::<Box<[_]>>();
 
     match surviving_players.len() {
-        0 => change_log.write(ActionEffect::GameOver { winner: None }),
-        1 => change_log.write(ActionEffect::GameOver {
-            winner: Some(
-                *world
-                    .get::<PlayerId>(**surviving_players.first().unwrap())
-                    .unwrap(),
-            ),
-        }),
+        0 => {
+            change_log.write(ActionEffect::GameOver { winner: None });
+            world.insert_resource(GameIsOver);
+        }
+        1 => {
+            change_log.write(ActionEffect::GameOver {
+                winner: Some(
+                    *world
+                        .get::<PlayerId>(**surviving_players.first().unwrap())
+                        .unwrap(),
+                ),
+            });
+            world.insert_resource(GameIsOver);
+        }
         _ => (),
     }
 
     change_log
 }
+
+/// Unlike most hexatower-defined backend resources, this resource is NOT garunteed to exist!
+#[derive(Debug, Resource)]
+pub struct GameIsOver;
