@@ -215,7 +215,7 @@ fn render_main_menu(mut commands: Commands, camera: Single<Entity, With<MainMenu
             |_: On<Pointer<Click>>,
              mut commands: Commands,
              mut state: ResMut<NextState<AppState>>| {
-                commands.insert_resource(MultiplayerNetworkingMode::HostPlayer);
+                commands.insert_resource(MultiplayerNetworkingMode::SingleDevice);
                 state.set(AppState::ParametersScreen);
             },
         );
@@ -300,6 +300,12 @@ fn render_parameters_screen(
                     ],
                 ));
             }
+
+            let board_size_ui = display_clickthrough_selectors::<PresetBoardSizes>(&mut commands);
+
+            commands
+                .entity(background_node.entity())
+                .add_child(board_size_ui);
         }
         MultiplayerNetworkingMode::HostPlayer => {
             commands.spawn((
@@ -1108,7 +1114,8 @@ fn render_pregame_if_single_device(
                      mut commands: Commands,
                      mut asset_server: ResMut<AssetServer>,
                      board_size: Res<PresetBoardSizes>,
-                     player_names: Query<&EditableText, With<SingleDeviceNameCollectionNode>>|
+                     player_names: Query<&EditableText, With<SingleDeviceNameCollectionNode>>,
+                     mut state: ResMut<NextState<AppState>>|
                      -> Result<(), BevyError> {
                         commands.insert_resource(IsSpectator(false));
 
@@ -1140,6 +1147,8 @@ fn render_pregame_if_single_device(
                                 random_features: RandomBoardFeatures::new(*board_size),
                             },
                         )?;
+
+                        state.set(AppState::InGame);
 
                         Ok(())
                     },

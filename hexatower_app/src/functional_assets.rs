@@ -100,7 +100,7 @@ pub fn create_board(
         "base_plates/blue_baseplate.glb",
         "base_plates/yellow_baseplate.glb",
         "base_plates/purple_baseplate.glb",
-        "base_plates/gray_baseplate.glb",
+        "base_plates/white_baseplate.glb",
     ];
 
     commands.insert_resource(PlayerData::<Color>::new(
