@@ -1,4 +1,7 @@
-use bevy::{color::palettes::tailwind, prelude::*};
+use bevy::{
+    color::palettes::tailwind::{self, SLATE_500, SLATE_600, SLATE_700, SLATE_800},
+    prelude::*,
+};
 use core_game_logic::{
     forensic_action_descriptions::ForensicDescribe,
     players::{PlayerData, PlayerId},
@@ -9,10 +12,10 @@ use crate::{
     AppState, OperatingPlayer,
     functional_assets::{PlayerNames, VisCardDirectory, VisMarketDirectory},
     inputs_interface::{EffectToDisplay, EffectsQueue, NextEffectStartsIn},
-    multiplayer::{IsSpectator, MultiplayerNetworkingMode, TryEndTurn},
+    multiplayer::{IsSpectator, MultiplayerNetworkingMode, TryEndTurn, sd_forfeit},
     ui_panels::{
-        RightPanelLower, RightPanelUpper, UNIVERSAL_BACKGROUND, UNIVERSAL_BORDER, add_description,
-        spawn_basic_ui_layout,
+        self, RightPanelLower, RightPanelUpper, UNIVERSAL_BACKGROUND, UNIVERSAL_BORDER,
+        add_description, spawn_basic_ui_layout,
     },
     vis_pieces::visual_piece_archetypes_storage::VisualPieceArchetypeDirectory,
 };
@@ -25,7 +28,7 @@ impl Plugin for Cam3dOverlayPlugin {
             OnEnter(AppState::InGame),
             (
                 spawn_effects_caption_and_turn_viewer,
-                spawn_end_turn_and_leave_game_buttons,
+                spawn_leave_game_button,
             )
                 .after(spawn_basic_ui_layout),
         );
@@ -380,38 +383,109 @@ fn describe_effects(
 #[derive(Debug, Component)]
 struct EndTurnDisplay;
 
-fn spawn_end_turn_and_leave_game_buttons(
+fn spawn_leave_game_button(
     mut commands: Commands,
     parent_panel: Single<Entity, With<RightPanelLower>>,
     multiplayer_mode: Res<MultiplayerNetworkingMode>,
 ) {
-    commands
-        .spawn((
-            Node {
-                width: Val::Percent(30.0),
-                height: Val::Vh(11.0),
-                border: UiRect::all(BORDER_WITDH),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                border_radius: BorderRadius::top_right(Val::Percent(100.0)),
-                ..default()
-            },
-            ChildOf(parent_panel.entity()),
-            BackgroundColor(UNIVERSAL_BACKGROUND),
-            BorderColor::all(UNIVERSAL_BORDER),
-            children![(
-                Text::from(match *multiplayer_mode {
-                    MultiplayerNetworkingMode::Client => "Leave game",
-                    _ => "End game.",
-                }),
-                EndTurnDisplay
-            )],
-        ))
-        .observe(
-            |_: On<Pointer<Click>>, mut state: ResMut<NextState<AppState>>| -> () {
-                state.set(AppState::MainMenu);
-            },
-        );
+    if *multiplayer_mode != MultiplayerNetworkingMode::SingleDevice {
+        commands
+            .spawn((
+                Node {
+                    width: Val::Percent(30.0),
+                    height: Val::Vh(11.0),
+                    border: UiRect::all(BORDER_WITDH),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    border_radius: BorderRadius::top_right(Val::Percent(100.0)),
+                    ..default()
+                },
+                ChildOf(parent_panel.entity()),
+                BackgroundColor(UNIVERSAL_BACKGROUND),
+                BorderColor::all(UNIVERSAL_BORDER),
+                children![(
+                    Text::from(match *multiplayer_mode {
+                        MultiplayerNetworkingMode::Client => "Leave game",
+                        _ => "End game.",
+                    }),
+                    TextFont::from_font_size(FontSize::Vh(2.0)),
+                )],
+            ))
+            .observe(
+                |_: On<Pointer<Click>>, mut state: ResMut<NextState<AppState>>| -> () {
+                    state.set(AppState::MainMenu);
+                },
+            );
+    } else {
+        let round_panel = commands
+            .spawn((
+                Node {
+                    width: Val::Percent(30.0),
+                    height: Val::Vh(11.0),
+                    border: UiRect::all(BORDER_WITDH),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    border_radius: BorderRadius::top_right(Val::Percent(100.0)),
+                    ..default()
+                },
+                ChildOf(parent_panel.entity()),
+                BackgroundColor(UNIVERSAL_BACKGROUND),
+                BorderColor::all(UNIVERSAL_BORDER),
+            ))
+            .id();
+
+        commands
+            .spawn((
+                ChildOf(round_panel),
+                Node {
+                    width: Val::Percent(60.0),
+                    height: Val::Percent(40.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border: UiRect::all(Val::Px(2.0)),
+                    ..default()
+                },
+                ui_panels::hoverable_elements::create_hoverable_ui_bundle(
+                    BorderColor::all(SLATE_800),
+                    BackgroundColor(SLATE_700.into()),
+                    BorderColor::all(SLATE_500),
+                    BackgroundColor(SLATE_600.into()),
+                ),
+                children![(
+                    Text::new("End Game"),
+                    TextFont::from_font_size(FontSize::Vh(2.0)),
+                )],
+            ))
+            .observe(
+                |_: On<Pointer<Click>>, mut state: ResMut<NextState<AppState>>| {
+                    state.set(AppState::MainMenu);
+                },
+            );
+
+        commands
+            .spawn((
+                ChildOf(round_panel),
+                Node {
+                    width: Val::Percent(60.0),
+                    height: Val::Percent(40.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border: UiRect::all(Val::Px(2.0)),
+                    ..default()
+                },
+                ui_panels::hoverable_elements::create_hoverable_ui_bundle(
+                    BorderColor::all(SLATE_800),
+                    BackgroundColor(SLATE_700.into()),
+                    BorderColor::all(SLATE_500),
+                    BackgroundColor(SLATE_600.into()),
+                ),
+                children![(
+                    Text::new("Forfeit"),
+                    TextFont::from_font_size(FontSize::Vh(2.0)),
+                )],
+            ))
+            .observe(sd_forfeit::<Pointer<Click>>);
+    }
 }
 
 fn spawn_end_turn_button(
@@ -443,8 +517,12 @@ fn spawn_end_turn_button(
                         ..default()
                     },
                     ChildOf(parent_panel.entity()),
-                    BackgroundColor(UNIVERSAL_BACKGROUND),
-                    BorderColor::all(UNIVERSAL_BORDER),
+                    ui_panels::hoverable_elements::create_hoverable_ui_bundle(
+                        BorderColor::all(SLATE_800),
+                        BackgroundColor(SLATE_700.into()),
+                        BorderColor::all(SLATE_500),
+                        BackgroundColor(SLATE_600.into()),
+                    ),
                     EndTurnDisplay,
                     children![(Text::from("End Turn"), EndTurnDisplay)],
                 ))
@@ -456,8 +534,7 @@ fn spawn_end_turn_button(
         return;
     }
 
-    if let ActionEffect::EndedTurn(exiting_player) = effect.0
-        && operating_player.0 == exiting_player
+    if let ActionEffect::EndedTurn(..) = effect.0 // we don't check who the exiting player is, because the end turn always arrives before the begin turn.
         && let Some(old_button) = *button_to_destroy
     {
         commands.entity(old_button).despawn();

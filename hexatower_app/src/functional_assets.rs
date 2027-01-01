@@ -129,7 +129,7 @@ pub fn create_board(
         VisualCard {
             image: asset_server.load("card_images/spawn_tower.png"),
             name: "Obelisk Genesis".into(),
-            tooltip: "Wait, its really this easy to start a country?".into(),
+            tooltip: "Wait, it's really this easy to start a country?".into(),
         },
         VisualCard {
             image: asset_server.load("card_images/spawn_drill.png"),

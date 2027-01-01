@@ -11,7 +11,7 @@ use bevy_renet::{
 };
 use core_game_logic::{
     players::{ActivePlayer, PlayerDirectory, PlayerId},
-    requests::{BackendRequest, RequestType, try_consume_request},
+    requests::{BackendRequest, RequestType, kick_player, try_consume_request},
     tiles::TileType,
 };
 use serde::{Deserialize, Serialize};
@@ -227,6 +227,22 @@ fn sd_execute_action(
         Err(err) => warn!("Action execution error: {}", err),
     }
 }
+/// Intended for use as an observer
+pub fn sd_forfeit<T: Event>(
+    _: On<T>,
+    mut loaded_action: ResMut<ActionInputManager>,
+    actor: ResMut<OperatingPlayer>,
+    mut log_world: ResMut<LogicalWorld>,
+    mut effects_queue: ResMut<crate::inputs_interface::EffectsQueue>,
+    mut request_log: ResMut<RequestLog>,
+) {
+    let log = kick_player(actor.0, &mut log_world.0);
+
+    request_log.write(GameplayTransmission::KickPlayer(actor.0));
+    actor.into_inner().0 = log_world.0.resource::<ActivePlayer>().0;
+    loaded_action.clear_action();
+    effects_queue.append(log);
+}
 
 fn sd_end_turn(
     _: On<TryEndTurn>,
@@ -312,6 +328,8 @@ fn hp_acts(
                     player,
                     &mut log_world.0,
                 ));
+
+                request_log.write(GameplayTransmission::KickPlayer(player));
             }
         }
         Err(err) => warn!(
@@ -336,6 +354,7 @@ fn hp_respond_to_server_events(
     is_spectator: Res<IsSpectator>,
     mut operating_player: Option<ResMut<OperatingPlayer>>,
     mut loaded_action: Option<ResMut<ActionInputManager>>,
+    mut request_log: Option<ResMut<RequestLog>>,
 ) {
     match **event {
         bevy_renet::renet::ServerEvent::ClientConnected { .. } => {
@@ -434,6 +453,14 @@ fn hp_respond_to_server_events(
                 return;
             };
 
+            let Some(request_log) = request_log.as_mut() else {
+                warn!(
+                    "Server is running, and there is a logical world, but there is no request log. This may cause a server-client desync. Returnnig to main menu."
+                );
+                next_state.set(AppState::MainMenu);
+                return;
+            };
+
             if log_world.0.resource::<ActivePlayer>().0 == player_id {
                 effects_queue.append(core_game_logic::requests::kick_player(
                     player_id,
@@ -450,6 +477,7 @@ fn hp_respond_to_server_events(
                     operating_player.0 = log_world.0.resource::<ActivePlayer>().0
                 }
                 loaded_action.clear_action();
+                request_log.write(GameplayTransmission::KickPlayer(player_id));
             } else {
                 disconnects_to_handle.0.push(player_id);
             }
@@ -675,6 +703,8 @@ fn hp_ends_turn(
                     player,
                     &mut log_world.0,
                 ));
+
+                request_log.write(GameplayTransmission::KickPlayer(player));
             }
         }
         Err(err) => warn!(
@@ -859,6 +889,8 @@ fn hp_server(
                                     player,
                                     &mut log_world.0,
                                 ));
+
+                                request_log.write(GameplayTransmission::KickPlayer(player));
                             }
                             if spectator.0 {
                                 operating_player.0 = log_world.0.resource::<ActivePlayer>().0;
