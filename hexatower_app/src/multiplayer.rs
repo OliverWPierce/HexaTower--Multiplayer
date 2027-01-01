@@ -460,7 +460,7 @@ fn hp_respond_to_server_events(
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct BoardSetupInstructions {
     pub board_size: PresetBoardSizes,
-    pub player_names: Box<[String]>,
+    pub player_names: [Option<String>; MAX_VISUAL_PLAYERS as usize],
     pub you_are_player: Option<u8>,
     pub initial_market_tiles: [Box<[u32]>; crate::functional_assets::LOGICAL_MARKETS.len()],
     pub initial_special_tiles: Box<[(Box<[u32]>, TileType)]>,
@@ -562,7 +562,7 @@ pub fn hp_start_game<T: Event>(
         &mut asset_server,
         BoardSetupInstructions {
             board_size: *board_size,
-            player_names: player_names.clone(),
+            player_names: std::array::from_fn(|i| player_names.get(i).cloned()),
             you_are_player: if host_prefers_to_spectate.0 {
                 None
             } else {
@@ -592,7 +592,7 @@ pub fn hp_start_game<T: Event>(
                 DefaultChannel::ReliableOrdered,
                 postcard::to_stdvec(&NetworkTransmission::StartGame(BoardSetupInstructions {
                     board_size: *board_size,
-                    player_names: player_names.clone(),
+                    player_names: std::array::from_fn(|i| player_names.get(i).cloned()),
                     you_are_player: None,
                     initial_market_tiles: random_features.initial_market_tiles.clone(),
                     initial_special_tiles: random_features.initial_special_tiles.clone(),
@@ -606,7 +606,7 @@ pub fn hp_start_game<T: Event>(
                 DefaultChannel::ReliableOrdered,
                 postcard::to_stdvec(&NetworkTransmission::StartGame(BoardSetupInstructions {
                     board_size: *board_size,
-                    player_names: player_names.clone(),
+                    player_names: std::array::from_fn(|i| player_names.get(i).cloned()),
                     you_are_player: Some(players_added),
                     initial_market_tiles: random_features.initial_market_tiles.clone(),
                     initial_special_tiles: random_features.initial_special_tiles.clone(),
@@ -878,10 +878,13 @@ fn hp_server(
                         }
                     }
                 }
-                _ => warn!(
-                    "Client sent a message type that they were not allowed to, or at least that they could not send at this time: {:?}.",
-                    transmission
-                ),
+                _ => {
+                    #[cfg(debug_assertions)]
+                    warn!(
+                        "Client sent a message type that they were not allowed to, or at least that they could not send at this time: {:?}.",
+                        transmission
+                    )
+                }
             }
         }
     }
@@ -931,10 +934,13 @@ fn cl_act(
                 .unwrap(),
             );
         }
-        Err(err) => warn!(
-            "Action execution error: {}. Action was not sent to the server.",
-            err
-        ),
+        Err(err) => {
+            #[cfg(debug_assertions)]
+            warn!(
+                "Action execution error: {}. Action was not sent to the server.",
+                err
+            )
+        }
     }
 }
 
@@ -977,10 +983,13 @@ fn cl_end_turn(
                 .unwrap(),
             );
         }
-        Err(err) => warn!(
-            "Action execution error: {}. Action was not sent to the server.",
-            err
-        ),
+        Err(err) => {
+            #[cfg(debug_assertions)]
+            warn!(
+                "Action execution error: {}. Action was not sent to the server.",
+                err
+            )
+        }
     }
 }
 

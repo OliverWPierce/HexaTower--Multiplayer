@@ -1,10 +1,6 @@
 use std::time::Duration;
 
-use bevy::{
-    color::palettes::{css::MAGENTA, tailwind::*},
-    ecs::schedule::ScheduleLabel,
-    prelude::*,
-};
+use bevy::{color::palettes::tailwind::*, ecs::schedule::ScheduleLabel, prelude::*};
 use core_game_logic::{
     CreationParameters,
     cards::{CardId, LogicalCard},
@@ -55,7 +51,13 @@ pub fn create_board(
 ) -> Result<(), BevyError> {
     commands.insert_resource(RequestLog::new(instructions.clone()));
 
-    let player_names = PlayerNames::new(instructions.player_names);
+    let player_names = PlayerNames::new(
+        instructions
+            .player_names
+            .iter()
+            .filter_map(|opt| opt.clone())
+            .collect::<_>(),
+    );
 
     let (logical_world, change_log) = CreationParameters {
         board_size: instructions.board_size.ring_count(),
@@ -82,53 +84,40 @@ pub fn create_board(
     ));
 
     commands.insert_resource(LogicalWorld(logical_world));
-    {
-        let mut baseplate_assets = Vec::new();
-        let mut player_colors = Vec::new();
 
-        for i in 0..player_names.len() {
-            baseplate_assets.push(match i {
-                0 => asset_server.load::<WorldAsset>(
-                    GltfAssetLabel::Scene(0).from_asset("base_plates/green_baseplate.glb"),
-                ),
-                1 => asset_server.load::<WorldAsset>(
-                    GltfAssetLabel::Scene(0).from_asset("base_plates/red_baseplate.glb"),
-                ),
-                2 => asset_server.load::<WorldAsset>(
-                    GltfAssetLabel::Scene(0).from_asset("base_plates/blue_baseplate.glb"),
-                ),
-                3 => asset_server.load::<WorldAsset>(
-                    GltfAssetLabel::Scene(0).from_asset("base_plates/yellow_baseplate.glb"),
-                ),
-                4 => asset_server.load::<WorldAsset>(
-                    GltfAssetLabel::Scene(0).from_asset("base_plates/purple_baseplate.glb"),
-                ),
-                5 => asset_server.load::<WorldAsset>(
-                    GltfAssetLabel::Scene(0).from_asset("base_plates/white_baseplate.glb"),
-                ),
+    const PLAYER_COLORS: [Color; MAX_VISUAL_PLAYERS as usize] = [
+        Color::Srgba(GREEN_700),
+        Color::Srgba(RED_700),
+        Color::Srgba(BLUE_700),
+        Color::Srgba(YELLOW_700),
+        Color::Srgba(PURPLE_700),
+        Color::Srgba(GRAY_700),
+    ];
 
-                _ => asset_server
-                    .load::<WorldAsset>(GltfAssetLabel::Scene(0).from_asset("VisualError3d.glb")),
-            });
-            player_colors.push(
-                match i {
-                    0 => GREEN_700,
-                    1 => RED_700,
-                    2 => BLUE_700,
-                    3 => YELLOW_700,
-                    4 => PURPLE_700,
-                    5 => GRAY_700,
-                    _ => MAGENTA,
-                }
-                .into(),
-            );
-        }
+    const BASEPLATE_PATHS: [&str; MAX_VISUAL_PLAYERS as usize] = [
+        "base_plates/green_baseplate.glb",
+        "base_plates/red_baseplate.glb",
+        "base_plates/blue_baseplate.glb",
+        "base_plates/yellow_baseplate.glb",
+        "base_plates/purple_baseplate.glb",
+        "base_plates/gray_baseplate.glb",
+    ];
 
-        commands.insert_resource(BasePlatesDirectory::new(
-            baseplate_assets.into_boxed_slice(),
-        ));
-        commands.insert_resource(PlayerData::<Color>::new(player_colors.into_boxed_slice()));
-    }
+    commands.insert_resource(PlayerData::<Color>::new(
+        PLAYER_COLORS
+            .iter()
+            .take(player_names.len())
+            .copied()
+            .collect::<_>(),
+    ));
+
+    commands.insert_resource(BasePlatesDirectory::new(
+        BASEPLATE_PATHS
+            .iter()
+            .take(player_names.len())
+            .map(|path| asset_server.load::<WorldAsset>(GltfAssetLabel::Scene(0).from_asset(*path)))
+            .collect::<_>(),
+    ));
 
     commands.insert_resource(player_names);
 
