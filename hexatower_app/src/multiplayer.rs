@@ -462,10 +462,9 @@ pub struct BoardSetupInstructions {
     pub board_size: PresetBoardSizes,
     pub player_names: [Option<String>; MAX_VISUAL_PLAYERS as usize],
     pub you_are_player: Option<u8>,
-    pub initial_market_tiles: [Box<[u32]>; crate::functional_assets::LOGICAL_MARKETS.len()],
-    pub initial_special_tiles: Box<[(Box<[u32]>, TileType)]>,
+    pub random_features: RandomBoardFeatures,
 }
-
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct RandomBoardFeatures {
     pub initial_market_tiles: [Box<[u32]>; crate::functional_assets::LOGICAL_MARKETS.len()],
     pub initial_special_tiles: Box<[(Box<[u32]>, TileType)]>,
@@ -473,7 +472,8 @@ pub struct RandomBoardFeatures {
 
 impl RandomBoardFeatures {
     #[inline]
-    fn new(board_size: PresetBoardSizes) -> Self {
+    /// Note: this will give different outputs each time it is called.
+    pub fn new(board_size: PresetBoardSizes) -> Self {
         let mut availible_tiles =
             (0..core_game_logic::tile_mapping::tiles_on_board(board_size.ring_count()))
                 .collect::<Vec<_>>();
@@ -569,8 +569,7 @@ pub fn hp_start_game<T: Event>(
                 players_added += 1;
                 Some(0)
             },
-            initial_market_tiles: random_features.initial_market_tiles.clone(),
-            initial_special_tiles: random_features.initial_special_tiles.clone(),
+            random_features: random_features.clone(),
         },
     )?;
 
@@ -594,13 +593,12 @@ pub fn hp_start_game<T: Event>(
                     board_size: *board_size,
                     player_names: std::array::from_fn(|i| player_names.get(i).cloned()),
                     you_are_player: None,
-                    initial_market_tiles: random_features.initial_market_tiles.clone(),
-                    initial_special_tiles: random_features.initial_special_tiles.clone(),
+                    random_features: random_features.clone(),
                 }))
                 .unwrap(),
             );
         } else {
-            //connect them as a client
+            //connect them as a player
             server.send_message(
                 *id,
                 DefaultChannel::ReliableOrdered,
@@ -608,8 +606,7 @@ pub fn hp_start_game<T: Event>(
                     board_size: *board_size,
                     player_names: std::array::from_fn(|i| player_names.get(i).cloned()),
                     you_are_player: Some(players_added),
-                    initial_market_tiles: random_features.initial_market_tiles.clone(),
-                    initial_special_tiles: random_features.initial_special_tiles.clone(),
+                    random_features: random_features.clone(),
                 }))
                 .unwrap(),
             );

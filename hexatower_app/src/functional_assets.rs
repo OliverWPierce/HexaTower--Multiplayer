@@ -66,12 +66,12 @@ pub fn create_board(
         all_markets: LOGICAL_MARKETS
             .iter()
             .copied()
-            .zip(instructions.initial_market_tiles)
+            .zip(instructions.random_features.initial_market_tiles)
             .collect::<Box<_>>(),
         starting_cards: STARTING_CARDS.into(),
         piece_archetypes: LOGICAL_PIECES.into(),
         orders: LOGICAL_ORDERS.into(),
-        initial_special_tiles: instructions.initial_special_tiles,
+        initial_special_tiles: instructions.random_features.initial_special_tiles,
     }
     .create_logical_world();
 

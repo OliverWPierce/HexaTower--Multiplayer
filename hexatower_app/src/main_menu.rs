@@ -1,15 +1,19 @@
 use std::marker::PhantomData;
 
+use crate::functional_assets::{MAX_VISUAL_PLAYERS, create_board};
 use crate::{VERSION_NUMBER, multiplayer};
 use bevy::color::palettes::tailwind::*;
 use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
+use bevy::text::EditableText;
 use bevy_renet::RenetServer;
 use bevy_renet::renet::ConnectionConfig;
 use serde::{Deserialize, Serialize};
 
 use crate::cameras::{MainMenuCam, spawn_main_menu_cam};
-use crate::multiplayer::{IsSpectator, UserData, UsersOfServer};
+use crate::multiplayer::{
+    BoardSetupInstructions, IsSpectator, RandomBoardFeatures, UserData, UsersOfServer,
+};
 use crate::{
     AppState,
     multiplayer::MultiplayerNetworkingMode,
@@ -66,6 +70,13 @@ impl Plugin for MainMenuAndLobbyPluggin {
                         .and_then(resource_exists_and_changed::<UsersOfServer>),
                 ),
             ),
+        );
+
+        app.add_systems(
+            Update,
+            render_pregame_if_single_device.run_if(in_state(AppState::ParametersScreen).and_then(
+                resource_exists_and_equals(MultiplayerNetworkingMode::SingleDevice),
+            )),
         );
 
         app.add_observer(client_notify_connection_success);
@@ -224,6 +235,8 @@ fn render_main_menu(mut commands: Commands, camera: Single<Entity, With<MainMenu
 
 #[derive(Debug, Component)]
 struct MenusBackgroundNode;
+#[derive(Debug, Component)]
+struct SingleDeviceNameCollectionNode;
 
 fn render_parameters_screen(
     networking_mode: Res<MultiplayerNetworkingMode>,
@@ -241,7 +254,53 @@ fn render_parameters_screen(
     struct GamertagCollectionNode;
 
     match *networking_mode {
-        MultiplayerNetworkingMode::SingleDevice => todo!(),
+        MultiplayerNetworkingMode::SingleDevice => {
+            commands.spawn((
+                ChildOf(background_node.entity()),
+                Text::new("Party Game"),
+                TextFont::from_font_size(HEADER_SIZE),
+            ));
+
+            for i in 1..(MAX_VISUAL_PLAYERS + 1) {
+                commands.spawn((
+                    Node {
+                        width: Val::Percent(25.0),
+                        height: Val::Vh(7.0),
+                        flex_direction: FlexDirection::Column,
+                        ..default()
+                    },
+                    ChildOf(background_node.entity()),
+                    children![
+                        (
+                            Text::new(format!("Enter player {}'s name.", i)),
+                            TextFont::from_font_size(FontSize::Vh(2.0)),
+                        ),
+                        (
+                            Node {
+                                width: Val::Percent(100.0),
+                                border: px(2).all(),
+                                ..Default::default()
+                            },
+                            BorderColor::from(Color::from(SLATE_700)),
+                            bevy::text::EditableText {
+                                visible_width: Some(10.),
+                                allow_newlines: false,
+                                max_characters: Some(15),
+                                ..Default::default()
+                            },
+                            TextLayout::no_wrap(),
+                            TextFont {
+                                font_size: FontSize::Vh(4.0),
+                                ..default()
+                            },
+                            bevy::text::TextCursorStyle::default(),
+                            BackgroundColor(SLATE_800.into()),
+                            SingleDeviceNameCollectionNode,
+                        )
+                    ],
+                ));
+            }
+        }
         MultiplayerNetworkingMode::HostPlayer => {
             commands.spawn((
                 ChildOf(background_node.entity()),
@@ -994,6 +1053,155 @@ pub fn display_clickthrough_selectors<C: ClickThroughSelector>(commands: &mut Co
     overall_box
 }
 
+fn render_pregame_if_single_device(
+    background_node: Single<Entity, With<MenusBackgroundNode>>,
+    mut destruction_info: Local<Option<(Entity, bool)>>,
+    names: Query<&EditableText, With<SingleDeviceNameCollectionNode>>,
+    mut commands: Commands,
+) {
+    let two_players_exist = {
+        let mut total_players = 0;
+        for text in names.iter() {
+            total_players += text.value().chars().next().is_some() as u8;
+            if total_players == 2 {
+                break;
+            }
+        }
+        total_players >= 2
+    };
+
+    if two_players_exist {
+        if let Some((current_ui, is_button)) = *destruction_info {
+            if is_button {
+                return;
+            } else {
+                commands.entity(current_ui).despawn();
+            }
+        }
+
+        *destruction_info = Some((
+            commands
+                .spawn((
+                    ChildOf(background_node.entity()),
+                    Node {
+                        width: Val::Percent(60.0),
+                        height: BUTTON_HEIGHT,
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(UNIVERSAL_BORDER_WIDTH),
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        ..default()
+                    },
+                    ui_panels::hoverable_elements::create_hoverable_ui_bundle(
+                        BorderColor::all(SLATE_800),
+                        BackgroundColor(SLATE_700.into()),
+                        BorderColor::all(SLATE_500),
+                        BackgroundColor(SLATE_600.into()),
+                    ),
+                    children![(
+                        Text::new("Start Game"),
+                        TextFont::from_font_size(BUTTON_TEXT_SIZE),
+                    )],
+                ))
+                .observe(
+                    |_: On<Pointer<Click>>,
+                     mut commands: Commands,
+                     mut asset_server: ResMut<AssetServer>,
+                     board_size: Res<PresetBoardSizes>,
+                     player_names: Query<&EditableText, With<SingleDeviceNameCollectionNode>>|
+                     -> Result<(), BevyError> {
+                        commands.insert_resource(IsSpectator(false));
+
+                        let mut array_names = std::array::repeat::<
+                            Option<String>,
+                            { MAX_VISUAL_PLAYERS as usize },
+                        >(None);
+
+                        player_names
+                            .iter()
+                            .filter_map(|text| {
+                                if text.value() != "" {
+                                    Some(text.value().to_string())
+                                } else {
+                                    None
+                                }
+                            })
+                            .take(MAX_VISUAL_PLAYERS as usize)
+                            .enumerate()
+                            .for_each(|(i, name)| array_names[i] = Some(name));
+
+                        create_board(
+                            &mut commands,
+                            &mut asset_server,
+                            BoardSetupInstructions {
+                                board_size: *board_size,
+                                player_names: array_names,
+                                you_are_player: Some(0),
+                                random_features: RandomBoardFeatures::new(*board_size),
+                            },
+                        )?;
+
+                        Ok(())
+                    },
+                )
+                .id(),
+            true,
+        ));
+    } else {
+        if let Some((current_ui, is_button)) = *destruction_info {
+            if !is_button {
+                return;
+            } else {
+                commands.entity(current_ui).despawn();
+            }
+        }
+
+        *destruction_info = Some((
+            commands
+                .spawn((
+                    ChildOf(background_node.entity()),
+                    Text::new("Register at least two players to start the game."),
+                    TextFont::from_font_size(BUTTON_TEXT_SIZE),
+                ))
+                .id(),
+            false,
+        ))
+    }
+
+    // if two_players_exist && destruction_info.1 {
+    //     if let Some(ent) = destruction_info.0 {
+    //         commands.entity(ent).despawn();
+    //     }
+
+    //     destruction_info.1 = false;
+
+    //     destruction_info.0 = commands
+    //         .spawn((
+    //             ChildOf(background_node.entity()),
+    //             Node {
+    //                 width: Val::Percent(60.0),
+    //                 height: BUTTON_HEIGHT,
+    //                 justify_content: JustifyContent::Center,
+    //                 align_items: AlignItems::Center,
+    //                 border: UiRect::all(UNIVERSAL_BORDER_WIDTH),
+    //                 border_radius: BorderRadius::all(Val::Px(6.0)),
+    //                 ..default()
+    //             },
+    //             ui_panels::hoverable_elements::create_hoverable_ui_bundle(
+    //                 BorderColor::all(SLATE_800),
+    //                 BackgroundColor(SLATE_700.into()),
+    //                 BorderColor::all(SLATE_500),
+    //                 BackgroundColor(SLATE_600.into()),
+    //             ),
+    //             children![(
+    //                 Text::new("Start Server"),
+    //                 TextFont::from_font_size(BUTTON_TEXT_SIZE),
+    //             )],
+    //         ))
+    //         .id();
+    // }
+}
+
 fn render_pregame_if_server(
     mut commands: Commands,
     host_prefers_spectator: Res<IsSpectator>,
@@ -1097,7 +1305,7 @@ fn render_pregame_if_server(
         commands.spawn((
             ChildOf(background_node.entity()),
             Text::new("Register at least two players to start the game."),
-            TextFont::from_font_size(HEADER_SIZE),
+            TextFont::from_font_size(BUTTON_TEXT_SIZE),
         ));
     }
 
